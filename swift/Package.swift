@@ -24,7 +24,7 @@ let package = Package(
     ],
     dependencies: [
         // FluidAudio pinned to v0.18.4; exact version, no ranges.
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.4"),
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8"),
     ],
     targets: [
         .target(name: "CAtomics", cSettings: [.unsafeFlags(["-O2", "-Werror=unguarded-availability-new"])]),
