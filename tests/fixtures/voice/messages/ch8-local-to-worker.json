@@ -1,0 +1,334 @@
+{
+ "channel": "local_to_worker",
+ "messages": {
+  "hello": {
+   "valid": [
+    {
+     "type": "hello",
+     "model": "tdt_v3",
+     "languages": [
+      "en",
+      "de"
+     ],
+     "issues": []
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field model missing",
+     "message": {
+      "type": "hello",
+      "languages": [
+       "en",
+       "de"
+      ],
+      "issues": []
+     }
+    },
+    {
+     "why": "model has the wrong type",
+     "message": {
+      "type": "hello",
+      "model": 12345,
+      "languages": [
+       "en",
+       "de"
+      ],
+      "issues": []
+     }
+    }
+   ]
+  },
+  "asr_final": {
+   "valid": [
+    {
+     "type": "asr_final",
+     "source_ref": {
+      "call_id": "call-1",
+      "capture_instance": "capture-1",
+      "source_kind": "remote",
+      "source_generation": 1,
+      "capture_epoch": 2,
+      "processing_generation": 0,
+      "view_id": "remote:converted:s16le:16000",
+      "sample_rate": 16000,
+      "format": {
+       "sample_rate": 16000,
+       "channels": 1,
+       "encoding": "s16le"
+      },
+      "capture_rate": null,
+      "host_anchor_id": "capture-1:2:remote",
+      "anchor": {
+       "sample": 0,
+       "host_ns": "1000000000"
+      },
+      "processing_delay_frames": 480,
+      "resampler_delay_frames": 12,
+      "parent_view_id": "remote:processed:s16le:48000",
+      "raw_map": null
+     },
+     "job_id": "job-1",
+     "words": [
+      {
+       "text": "hello",
+       "first": 100,
+       "end_exclusive": 800
+      }
+     ],
+     "range": {
+      "first": 100,
+      "end_exclusive": 800
+     },
+     "model": "tdt_v3",
+     "language": "en"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field source_ref missing",
+     "message": {
+      "type": "asr_final",
+      "job_id": "job-1",
+      "words": [
+       {
+        "text": "hello",
+        "first": 100,
+        "end_exclusive": 800
+       }
+      ],
+      "range": {
+       "first": 100,
+       "end_exclusive": 800
+      },
+      "model": "tdt_v3",
+      "language": "en"
+     }
+    },
+    {
+     "why": "job_id has the wrong type",
+     "message": {
+      "type": "asr_final",
+      "source_ref": {
+       "call_id": "call-1",
+       "capture_instance": "capture-1",
+       "source_kind": "remote",
+       "source_generation": 1,
+       "capture_epoch": 2,
+       "processing_generation": 0,
+       "view_id": "remote:converted:s16le:16000",
+       "sample_rate": 16000,
+       "format": {
+        "sample_rate": 16000,
+        "channels": 1,
+        "encoding": "s16le"
+       },
+       "capture_rate": null,
+       "host_anchor_id": "capture-1:2:remote",
+       "anchor": {
+        "sample": 0,
+        "host_ns": "1000000000"
+       },
+       "processing_delay_frames": 480,
+       "resampler_delay_frames": 12,
+       "parent_view_id": "remote:processed:s16le:48000",
+       "raw_map": null
+      },
+      "job_id": 12345,
+      "words": [
+       {
+        "text": "hello",
+        "first": 100,
+        "end_exclusive": 800
+       }
+      ],
+      "range": {
+       "first": 100,
+       "end_exclusive": 800
+      },
+      "model": "tdt_v3",
+      "language": "en"
+     }
+    }
+   ]
+  },
+  "vad": {
+   "valid": [
+    {
+     "type": "vad",
+     "source_ref": {
+      "call_id": "call-1",
+      "capture_instance": "capture-1",
+      "source_kind": "remote",
+      "source_generation": 1,
+      "capture_epoch": 2,
+      "processing_generation": 0,
+      "view_id": "remote:converted:s16le:16000",
+      "sample_rate": 16000,
+      "format": {
+       "sample_rate": 16000,
+       "channels": 1,
+       "encoding": "s16le"
+      },
+      "capture_rate": null,
+      "host_anchor_id": "capture-1:2:remote",
+      "anchor": {
+       "sample": 0,
+       "host_ns": "1000000000"
+      },
+      "processing_delay_frames": 480,
+      "resampler_delay_frames": 12,
+      "parent_view_id": "remote:processed:s16le:48000",
+      "raw_map": null
+     },
+     "range": {
+      "first": 100,
+      "end_exclusive": 100
+     },
+     "speech": true
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field source_ref missing",
+     "message": {
+      "type": "vad",
+      "range": {
+       "first": 100,
+       "end_exclusive": 100
+      },
+      "speech": true
+     }
+    },
+    {
+     "why": "source_ref has the wrong type",
+     "message": {
+      "type": "vad",
+      "source_ref": 12345,
+      "range": {
+       "first": 100,
+       "end_exclusive": 100
+      },
+      "speech": true
+     }
+    }
+   ]
+  },
+  "transcribe_result": {
+   "valid": [
+    {
+     "type": "transcribe_result",
+     "id": "span-1",
+     "source_ref": {
+      "call_id": "call-1",
+      "capture_instance": "capture-1",
+      "source_kind": "remote",
+      "source_generation": 1,
+      "capture_epoch": 2,
+      "processing_generation": 0,
+      "view_id": "remote:converted:s16le:16000",
+      "sample_rate": 16000,
+      "format": {
+       "sample_rate": 16000,
+       "channels": 1,
+       "encoding": "s16le"
+      },
+      "capture_rate": null,
+      "host_anchor_id": "capture-1:2:remote",
+      "anchor": {
+       "sample": 0,
+       "host_ns": "1000000000"
+      },
+      "processing_delay_frames": 480,
+      "resampler_delay_frames": 12,
+      "parent_view_id": "remote:processed:s16le:48000",
+      "raw_map": null
+     },
+     "words": [],
+     "range": {
+      "first": 100,
+      "end_exclusive": 800
+     },
+     "rtf": 0.05
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field id missing",
+     "message": {
+      "type": "transcribe_result",
+      "source_ref": {
+       "call_id": "call-1",
+       "capture_instance": "capture-1",
+       "source_kind": "remote",
+       "source_generation": 1,
+       "capture_epoch": 2,
+       "processing_generation": 0,
+       "view_id": "remote:converted:s16le:16000",
+       "sample_rate": 16000,
+       "format": {
+        "sample_rate": 16000,
+        "channels": 1,
+        "encoding": "s16le"
+       },
+       "capture_rate": null,
+       "host_anchor_id": "capture-1:2:remote",
+       "anchor": {
+        "sample": 0,
+        "host_ns": "1000000000"
+       },
+       "processing_delay_frames": 480,
+       "resampler_delay_frames": 12,
+       "parent_view_id": "remote:processed:s16le:48000",
+       "raw_map": null
+      },
+      "words": [],
+      "range": {
+       "first": 100,
+       "end_exclusive": 800
+      },
+      "rtf": 0.05
+     }
+    },
+    {
+     "why": "id has the wrong type",
+     "message": {
+      "type": "transcribe_result",
+      "id": 12345,
+      "source_ref": {
+       "call_id": "call-1",
+       "capture_instance": "capture-1",
+       "source_kind": "remote",
+       "source_generation": 1,
+       "capture_epoch": 2,
+       "processing_generation": 0,
+       "view_id": "remote:converted:s16le:16000",
+       "sample_rate": 16000,
+       "format": {
+        "sample_rate": 16000,
+        "channels": 1,
+        "encoding": "s16le"
+       },
+       "capture_rate": null,
+       "host_anchor_id": "capture-1:2:remote",
+       "anchor": {
+        "sample": 0,
+        "host_ns": "1000000000"
+       },
+       "processing_delay_frames": 480,
+       "resampler_delay_frames": 12,
+       "parent_view_id": "remote:processed:s16le:48000",
+       "raw_map": null
+      },
+      "words": [],
+      "range": {
+       "first": 100,
+       "end_exclusive": 800
+      },
+      "rtf": 0.05
+     }
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,2075 @@
+{
+ "$comment": "Messages between the processes. capture types keyed by type; localspeech types keyed ls_<type>.",
+ "$defs": {
+  "hello": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "proto",
+    "pid",
+    "build_sha"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "hello"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "proto": {
+     "const": 1
+    },
+    "pid": {
+     "type": "integer"
+    },
+    "build_sha": {
+     "type": "string"
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "role": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  },
+  "hb": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "hb"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "io_cycles": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "last_io_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "state": {
+     "enum": [
+      "idle",
+      "capturing",
+      "rebuilding",
+      "off"
+     ]
+    }
+   },
+   "additionalProperties": true
+  },
+  "ack": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "id",
+    "ok",
+    "err"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "ack"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "id": {
+     "type": "string"
+    },
+    "ok": {
+     "type": "boolean"
+    },
+    "err": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "additionalProperties": true
+  },
+  "cmd": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "id",
+    "name"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "cmd"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "args": {
+     "type": "object"
+    }
+   },
+   "additionalProperties": true
+  },
+  "call_candidate": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "call_id",
+    "app_bundle_id",
+    "pid"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "call_candidate"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "call_id": {
+     "type": "string"
+    },
+    "app_bundle_id": {
+     "type": "string"
+    },
+    "pid": {
+     "type": "integer"
+    }
+   },
+   "additionalProperties": true
+  },
+  "call_started": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "call_id",
+    "app_bundle_id",
+    "pid",
+    "start_sample"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "call_started"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "call_id": {
+     "type": "string"
+    },
+    "app_bundle_id": {
+     "type": "string"
+    },
+    "pid": {
+     "type": "integer"
+    },
+    "start_sample": {
+     "type": "object",
+     "required": [
+      "remote",
+      "mic"
+     ],
+     "properties": {
+      "remote": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "mic": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "additionalProperties": true
+  },
+  "call_ended": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "call_id",
+    "app_bundle_id",
+    "pid",
+    "reason"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "call_ended"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "call_id": {
+     "type": "string"
+    },
+    "app_bundle_id": {
+     "type": "string"
+    },
+    "pid": {
+     "type": "integer"
+    },
+    "reason": {
+     "enum": [
+      "not_a_call",
+      "input_stopped",
+      "app_released",
+      "silent_10m",
+      "no_remote_speech_15m",
+      "switched_app",
+      "ended_by_user",
+      "stopped_by_user"
+     ]
+    }
+   },
+   "additionalProperties": true
+  },
+  "device": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "channel",
+    "uid",
+    "name",
+    "transport",
+    "nominal_rate",
+    "latency_frames",
+    "fallback"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "device"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "channel": {
+     "enum": [
+      "remote",
+      "mic"
+     ]
+    },
+    "uid": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "transport": {
+     "type": "string"
+    },
+    "nominal_rate": {
+     "type": "number"
+    },
+    "latency_frames": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "fallback": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": true
+  },
+  "rebuild_start": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "cause"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "rebuild_start"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "cause": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  },
+  "rebuild_done": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "cause",
+    "ms",
+    "gaps"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "rebuild_done"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "cause": {
+     "type": "string"
+    },
+    "ms": {
+     "type": "number"
+    },
+    "gaps": {
+     "type": "array",
+     "items": {
+      "type": "object"
+     }
+    }
+   },
+   "additionalProperties": true
+  },
+  "gap": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "channel",
+    "first_sample",
+    "last_sample",
+    "cause",
+    "suspect"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "gap"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "channel": {
+     "enum": [
+      "remote",
+      "mic",
+      "mic_raw"
+     ]
+    },
+    "first_sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "last_sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "cause": {
+     "enum": [
+      "rebuild",
+      "suspect_zero",
+      "sleep",
+      "capture_restart",
+      "global_fallback",
+      "overwritten",
+      "not_a_call",
+      "self_test"
+     ]
+    },
+    "suspect": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": true
+  },
+  "liveness": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "liveness"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "probe": {
+     "enum": [
+      "ok",
+      "denied",
+      "error"
+     ]
+    },
+    "osstatus": {
+     "type": "integer"
+    },
+    "tap_zero_ms": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "sck_energy_db": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "alarm": {
+     "type": "boolean"
+    },
+    "channel": {
+     "enum": [
+      "remote",
+      "mic"
+     ]
+    },
+    "io_stalled_ms": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "tap_mode": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true,
+   "$comment": "two shapes: the permission/zero probe (probe, osstatus, tap_zero_ms, sck_energy_db) and the I/O watchdog (channel, io_stalled_ms, tap_mode, alarm)"
+  },
+  "capture_tail_cancelled": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "frames",
+    "reason"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "capture_tail_cancelled"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "frames": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "reason": {
+     "const": "privacy_stop"
+    }
+   },
+   "additionalProperties": true,
+   "$comment": "Recording Off cut the voice output's unplayed tail: frames revoked before they played"
+  },
+  "tap_mode": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "mode"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "tap_mode"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "mode": {
+     "enum": [
+      "per_process",
+      "global"
+     ]
+    },
+    "reason": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  },
+  "headset": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "present"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "headset"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "present": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": true
+  },
+  "counters": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "counters"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "counters"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "counters": {
+     "type": "object"
+    }
+   },
+   "additionalProperties": true
+  },
+  "capture_state": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "enabled",
+    "set_by",
+    "state"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "capture_state"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "enabled": {
+     "type": "boolean"
+    },
+    "set_by": {
+     "type": "string"
+    },
+    "state": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  },
+  "self_test_result": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "id",
+    "pass"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "self_test_result"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "id": {
+     "type": "string"
+    },
+    "pass": {
+     "type": "boolean"
+    },
+    "tone_rms_db": {
+     "type": "number"
+    },
+    "peak_hz": {
+     "type": "number"
+    }
+   },
+   "additionalProperties": true
+  },
+  "permissions": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "id",
+    "mic",
+    "screen",
+    "tap_probe"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "permissions"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "id": {
+     "type": "string"
+    },
+    "mic": {
+     "type": "boolean"
+    },
+    "screen": {
+     "type": "boolean"
+    },
+    "tap_start": {
+     "type": "integer"
+    },
+    "tap_probe": {
+     "type": "integer"
+    }
+   },
+   "additionalProperties": true
+  },
+  "ls_vad": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "channel",
+    "epoch",
+    "kind",
+    "sample"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "vad"
+    },
+    "src": {
+     "enum": [
+      "localspeech"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "channel": {
+     "enum": [
+      "remote",
+      "mic"
+     ]
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "kind": {
+     "enum": [
+      "start",
+      "end"
+     ]
+    },
+    "sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "model": {
+     "enum": [
+      "silero",
+      "energy"
+     ]
+    },
+    "reason": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  },
+  "ls_asr_partial": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "source",
+    "channel",
+    "epoch",
+    "first_sample",
+    "last_sample",
+    "model",
+    "lang",
+    "text",
+    "words"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "asr_partial"
+    },
+    "src": {
+     "enum": [
+      "localspeech"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "source": {
+     "enum": [
+      "shadow",
+      "gap"
+     ]
+    },
+    "channel": {
+     "enum": [
+      "remote",
+      "mic"
+     ]
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "first_sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "last_sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "model": {
+     "type": "string"
+    },
+    "lang": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "words": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "w",
+       "s0",
+       "s1",
+       "conf"
+      ],
+      "properties": {
+       "w": {
+        "type": "string"
+       },
+       "s0": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "s1": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "conf": {
+        "type": "number"
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    "cut": {
+     "type": "string"
+    },
+    "req_id": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  },
+  "ls_asr_final": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "source",
+    "channel",
+    "epoch",
+    "first_sample",
+    "last_sample",
+    "model",
+    "text",
+    "words"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "asr_final"
+    },
+    "src": {
+     "enum": [
+      "localspeech"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "source": {
+     "enum": [
+      "shadow",
+      "gap"
+     ]
+    },
+    "channel": {
+     "enum": [
+      "remote",
+      "mic"
+     ]
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "first_sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "last_sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "model": {
+     "type": "string"
+    },
+    "lang": {
+     "type": "string",
+     "$comment": "only when the model reads one language; TDT v3 reads many and names none"
+    },
+    "text": {
+     "type": "string"
+    },
+    "words": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "w",
+       "s0",
+       "s1",
+       "conf"
+      ],
+      "properties": {
+       "w": {
+        "type": "string"
+       },
+       "s0": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "s1": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "conf": {
+        "type": "number"
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    "cut": {
+     "type": "string"
+    },
+    "req_id": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  },
+  "ls_diar_frames": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "channel",
+    "epoch",
+    "first_sample",
+    "frame_samples",
+    "slots"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "diar_frames"
+    },
+    "src": {
+     "enum": [
+      "localspeech"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "channel": {
+     "enum": [
+      "remote",
+      "mic"
+     ]
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "first_sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "frame_samples": {
+     "const": 1600
+    },
+    "slots": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": -1
+     }
+    }
+   },
+   "additionalProperties": true
+  },
+  "ls_diar_segment": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "channel",
+    "epoch",
+    "slot",
+    "first_sample",
+    "last_sample",
+    "p_mean"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "diar_segment"
+    },
+    "src": {
+     "enum": [
+      "localspeech"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "channel": {
+     "enum": [
+      "remote",
+      "mic"
+     ]
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "slot": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "first_sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "last_sample": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "p_mean": {
+     "type": "number"
+    }
+   },
+   "additionalProperties": true
+  },
+  "ls_diar_reset": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "channel",
+    "epoch",
+    "reason"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "diar_reset"
+    },
+    "src": {
+     "enum": [
+      "localspeech"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "channel": {
+     "enum": [
+      "remote",
+      "mic"
+     ]
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "reason": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  },
+  "ls_transcribe_result": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "id",
+    "words",
+    "rtf"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "transcribe_result"
+    },
+    "src": {
+     "enum": [
+      "localspeech"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "id": {
+     "type": "string"
+    },
+    "words": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "w",
+       "s0",
+       "s1",
+       "conf"
+      ],
+      "properties": {
+       "w": {
+        "type": "string"
+       },
+       "s0": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "s1": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "conf": {
+        "type": "number"
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    "rtf": {
+     "type": "number"
+    }
+   },
+   "additionalProperties": true
+  },
+  "ls_embed_result": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "id",
+    "model",
+    "dim",
+    "vec_b64"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "embed_result"
+    },
+    "src": {
+     "enum": [
+      "localspeech"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "id": {
+     "type": "string"
+    },
+    "model": {
+     "type": "string"
+    },
+    "dim": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "vec_b64": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  },
+  "ls_err": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "id",
+    "err"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "err"
+    },
+    "src": {
+     "enum": [
+      "localspeech"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "id": {
+     "type": "string"
+    },
+    "err": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": true
+  },
+  "ls_models_ready": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "models",
+    "load_s"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "models_ready"
+    },
+    "src": {
+     "enum": [
+      "localspeech"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "models": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "load_s": {
+     "type": "number"
+    }
+   },
+   "additionalProperties": true
+  },
+  "fault": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "dep",
+    "state",
+    "reason"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "fault"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "dep": {
+     "type": "string"
+    },
+    "state": {
+     "enum": [
+      "down",
+      "ok",
+      "degraded"
+     ]
+    },
+    "reason": {
+     "type": "string"
+    },
+    "osstatus": {
+     "type": "integer"
+    }
+   },
+   "additionalProperties": true
+  },
+  "call_app": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "call_id",
+    "app_bundle_id"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "call_app"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "call_id": {
+     "type": "string"
+    },
+    "app_bundle_id": {
+     "type": "string"
+    },
+    "by_hand": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": true
+  },
+  "tap_exclude": {
+   "type": "object",
+   "required": [
+    "v",
+    "type",
+    "src",
+    "seq",
+    "t_ns",
+    "eseq",
+    "epoch",
+    "excluded",
+    "players"
+   ],
+   "properties": {
+    "v": {
+     "const": 1
+    },
+    "type": {
+     "const": "tap_exclude"
+    },
+    "src": {
+     "enum": [
+      "capture",
+      "bar",
+      "engine",
+      "localspeech",
+      "cli",
+      "attach"
+     ]
+    },
+    "seq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "t_ns": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "eseq": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "epoch": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replayed": {
+     "type": "boolean"
+    },
+    "excluded": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "players": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "additionalProperties": true
+  }
+ }
+}

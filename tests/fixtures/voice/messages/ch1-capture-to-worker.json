@@ -1,0 +1,1468 @@
+{
+ "channel": "capture_to_worker",
+ "messages": {
+  "capture_hello": {
+   "valid": [
+    {
+     "type": "capture_hello",
+     "request_id": "q-1",
+     "sources": {
+      "mic": {
+       "source_generation": 1,
+       "capture_epoch": 2,
+       "processing_generation": 0,
+       "view": {
+        "call_id": "call-1",
+        "capture_instance": "capture-1",
+        "source_kind": "mic",
+        "source_generation": 1,
+        "capture_epoch": 2,
+        "processing_generation": 0,
+        "view_id": "mic:processed:s16le:48000",
+        "sample_rate": 48000,
+        "format": {
+         "sample_rate": 48000,
+         "channels": 1,
+         "encoding": "s16le"
+        },
+        "capture_rate": null,
+        "host_anchor_id": "capture-1:2:mic",
+        "anchor": {
+         "sample": 0,
+         "host_ns": "1000000000"
+        },
+        "processing_delay_frames": 480,
+        "resampler_delay_frames": 0,
+        "parent_view_id": null,
+        "raw_map": null
+       },
+       "start_sample": 0,
+       "start_host_ns": "1000000000"
+      }
+     },
+     "views": [
+      {
+       "call_id": "call-1",
+       "capture_instance": "capture-1",
+       "source_kind": "mic",
+       "source_generation": 1,
+       "capture_epoch": 2,
+       "processing_generation": 0,
+       "view_id": "mic:processed:s16le:48000",
+       "sample_rate": 48000,
+       "format": {
+        "sample_rate": 48000,
+        "channels": 1,
+        "encoding": "s16le"
+       },
+       "capture_rate": null,
+       "host_anchor_id": "capture-1:2:mic",
+       "anchor": {
+        "sample": 0,
+        "host_ns": "1000000000"
+       },
+       "processing_delay_frames": 480,
+       "resampler_delay_frames": 0,
+       "parent_view_id": null,
+       "raw_map": null
+      },
+      {
+       "call_id": "call-1",
+       "capture_instance": "capture-1",
+       "source_kind": "remote",
+       "source_generation": 1,
+       "capture_epoch": 2,
+       "processing_generation": 0,
+       "view_id": "remote:converted:s16le:16000",
+       "sample_rate": 16000,
+       "format": {
+        "sample_rate": 16000,
+        "channels": 1,
+        "encoding": "s16le"
+       },
+       "capture_rate": null,
+       "host_anchor_id": "capture-1:2:remote",
+       "anchor": {
+        "sample": 0,
+        "host_ns": "1000000000"
+       },
+       "processing_delay_frames": 480,
+       "resampler_delay_frames": 12,
+       "parent_view_id": "remote:processed:s16le:48000",
+       "raw_map": null
+      }
+     ],
+     "lanes": {
+      "speak": {
+       "mode": "own",
+       "target": null,
+       "target_generation": 0,
+       "cut": null,
+       "voice_plan_id": null
+      },
+      "listen": {
+       "mode": "off",
+       "target": null,
+       "target_generation": 0,
+       "cut": null,
+       "voice_plan_id": null
+      }
+     },
+     "inventory": {
+      "complete": true,
+      "parents": [
+       {
+        "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+        "counters": {
+         "written_through": 4800,
+         "durable_through": 2400,
+         "queued_through": 4800,
+         "device_accepted_through": 2400,
+         "rendered_through": 1200
+        },
+        "pages": [
+         {
+          "page_id": "page-1",
+          "file": "/tmp/p.pcm",
+          "first_frame": 0,
+          "byte_count": 9600
+         }
+        ],
+        "state": "rendering"
+       }
+      ]
+     },
+     "receipts": [
+      {
+       "receipt_id": "r-1",
+       "call_id": "call-1",
+       "capture_instance": "capture-1",
+       "lane": "speak",
+       "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+       "parent_id": "parent-1",
+       "attempt": 0,
+       "output_epoch": 3,
+       "kind": "terminal",
+       "counters": {
+        "written_through": 4800,
+        "durable_through": 2400,
+        "queued_through": 4800,
+        "device_accepted_through": 2400,
+        "rendered_through": 1200
+       },
+       "discarded": null,
+       "uncertain": null,
+       "fence": {
+        "kind": "none",
+        "complete": false
+       },
+       "origin_capture_instance": "capture-1",
+       "post_effect_frames_rendered": null,
+       "failure": null,
+       "host_ns": "2000000000"
+      }
+     ],
+     "command_intervals": [
+      {
+       "command_generation": 4,
+       "call_id": "call-1",
+       "source_kind": "mic",
+       "capture_epoch": 2,
+       "first": 1000,
+       "end_exclusive": 9000,
+       "start_host_ns": "4000000000",
+       "end_host_ns": "4200000000"
+      }
+     ],
+     "privacy_stopped": false,
+     "call_ended": false
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "capture_hello",
+      "sources": {
+       "mic": {
+        "source_generation": 1,
+        "capture_epoch": 2,
+        "processing_generation": 0,
+        "view": {
+         "call_id": "call-1",
+         "capture_instance": "capture-1",
+         "source_kind": "mic",
+         "source_generation": 1,
+         "capture_epoch": 2,
+         "processing_generation": 0,
+         "view_id": "mic:processed:s16le:48000",
+         "sample_rate": 48000,
+         "format": {
+          "sample_rate": 48000,
+          "channels": 1,
+          "encoding": "s16le"
+         },
+         "capture_rate": null,
+         "host_anchor_id": "capture-1:2:mic",
+         "anchor": {
+          "sample": 0,
+          "host_ns": "1000000000"
+         },
+         "processing_delay_frames": 480,
+         "resampler_delay_frames": 0,
+         "parent_view_id": null,
+         "raw_map": null
+        },
+        "start_sample": 0,
+        "start_host_ns": "1000000000"
+       }
+      },
+      "views": [
+       {
+        "call_id": "call-1",
+        "capture_instance": "capture-1",
+        "source_kind": "mic",
+        "source_generation": 1,
+        "capture_epoch": 2,
+        "processing_generation": 0,
+        "view_id": "mic:processed:s16le:48000",
+        "sample_rate": 48000,
+        "format": {
+         "sample_rate": 48000,
+         "channels": 1,
+         "encoding": "s16le"
+        },
+        "capture_rate": null,
+        "host_anchor_id": "capture-1:2:mic",
+        "anchor": {
+         "sample": 0,
+         "host_ns": "1000000000"
+        },
+        "processing_delay_frames": 480,
+        "resampler_delay_frames": 0,
+        "parent_view_id": null,
+        "raw_map": null
+       },
+       {
+        "call_id": "call-1",
+        "capture_instance": "capture-1",
+        "source_kind": "remote",
+        "source_generation": 1,
+        "capture_epoch": 2,
+        "processing_generation": 0,
+        "view_id": "remote:converted:s16le:16000",
+        "sample_rate": 16000,
+        "format": {
+         "sample_rate": 16000,
+         "channels": 1,
+         "encoding": "s16le"
+        },
+        "capture_rate": null,
+        "host_anchor_id": "capture-1:2:remote",
+        "anchor": {
+         "sample": 0,
+         "host_ns": "1000000000"
+        },
+        "processing_delay_frames": 480,
+        "resampler_delay_frames": 12,
+        "parent_view_id": "remote:processed:s16le:48000",
+        "raw_map": null
+       }
+      ],
+      "lanes": {
+       "speak": {
+        "mode": "own",
+        "target": null,
+        "target_generation": 0,
+        "cut": null,
+        "voice_plan_id": null
+       },
+       "listen": {
+        "mode": "off",
+        "target": null,
+        "target_generation": 0,
+        "cut": null,
+        "voice_plan_id": null
+       }
+      },
+      "inventory": {
+       "complete": true,
+       "parents": [
+        {
+         "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+         "counters": {
+          "written_through": 4800,
+          "durable_through": 2400,
+          "queued_through": 4800,
+          "device_accepted_through": 2400,
+          "rendered_through": 1200
+         },
+         "pages": [
+          {
+           "page_id": "page-1",
+           "file": "/tmp/p.pcm",
+           "first_frame": 0,
+           "byte_count": 9600
+          }
+         ],
+         "state": "rendering"
+        }
+       ]
+      },
+      "receipts": [
+       {
+        "receipt_id": "r-1",
+        "call_id": "call-1",
+        "capture_instance": "capture-1",
+        "lane": "speak",
+        "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+        "parent_id": "parent-1",
+        "attempt": 0,
+        "output_epoch": 3,
+        "kind": "terminal",
+        "counters": {
+         "written_through": 4800,
+         "durable_through": 2400,
+         "queued_through": 4800,
+         "device_accepted_through": 2400,
+         "rendered_through": 1200
+        },
+        "discarded": null,
+        "uncertain": null,
+        "fence": {
+         "kind": "none",
+         "complete": false
+        },
+        "origin_capture_instance": "capture-1",
+        "post_effect_frames_rendered": null,
+        "failure": null,
+        "host_ns": "2000000000"
+       }
+      ],
+      "command_intervals": [
+       {
+        "command_generation": 4,
+        "call_id": "call-1",
+        "source_kind": "mic",
+        "capture_epoch": 2,
+        "first": 1000,
+        "end_exclusive": 9000,
+        "start_host_ns": "4000000000",
+        "end_host_ns": "4200000000"
+       }
+      ],
+      "privacy_stopped": false,
+      "call_ended": false
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "capture_hello",
+      "request_id": 12345,
+      "sources": {
+       "mic": {
+        "source_generation": 1,
+        "capture_epoch": 2,
+        "processing_generation": 0,
+        "view": {
+         "call_id": "call-1",
+         "capture_instance": "capture-1",
+         "source_kind": "mic",
+         "source_generation": 1,
+         "capture_epoch": 2,
+         "processing_generation": 0,
+         "view_id": "mic:processed:s16le:48000",
+         "sample_rate": 48000,
+         "format": {
+          "sample_rate": 48000,
+          "channels": 1,
+          "encoding": "s16le"
+         },
+         "capture_rate": null,
+         "host_anchor_id": "capture-1:2:mic",
+         "anchor": {
+          "sample": 0,
+          "host_ns": "1000000000"
+         },
+         "processing_delay_frames": 480,
+         "resampler_delay_frames": 0,
+         "parent_view_id": null,
+         "raw_map": null
+        },
+        "start_sample": 0,
+        "start_host_ns": "1000000000"
+       }
+      },
+      "views": [
+       {
+        "call_id": "call-1",
+        "capture_instance": "capture-1",
+        "source_kind": "mic",
+        "source_generation": 1,
+        "capture_epoch": 2,
+        "processing_generation": 0,
+        "view_id": "mic:processed:s16le:48000",
+        "sample_rate": 48000,
+        "format": {
+         "sample_rate": 48000,
+         "channels": 1,
+         "encoding": "s16le"
+        },
+        "capture_rate": null,
+        "host_anchor_id": "capture-1:2:mic",
+        "anchor": {
+         "sample": 0,
+         "host_ns": "1000000000"
+        },
+        "processing_delay_frames": 480,
+        "resampler_delay_frames": 0,
+        "parent_view_id": null,
+        "raw_map": null
+       },
+       {
+        "call_id": "call-1",
+        "capture_instance": "capture-1",
+        "source_kind": "remote",
+        "source_generation": 1,
+        "capture_epoch": 2,
+        "processing_generation": 0,
+        "view_id": "remote:converted:s16le:16000",
+        "sample_rate": 16000,
+        "format": {
+         "sample_rate": 16000,
+         "channels": 1,
+         "encoding": "s16le"
+        },
+        "capture_rate": null,
+        "host_anchor_id": "capture-1:2:remote",
+        "anchor": {
+         "sample": 0,
+         "host_ns": "1000000000"
+        },
+        "processing_delay_frames": 480,
+        "resampler_delay_frames": 12,
+        "parent_view_id": "remote:processed:s16le:48000",
+        "raw_map": null
+       }
+      ],
+      "lanes": {
+       "speak": {
+        "mode": "own",
+        "target": null,
+        "target_generation": 0,
+        "cut": null,
+        "voice_plan_id": null
+       },
+       "listen": {
+        "mode": "off",
+        "target": null,
+        "target_generation": 0,
+        "cut": null,
+        "voice_plan_id": null
+       }
+      },
+      "inventory": {
+       "complete": true,
+       "parents": [
+        {
+         "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+         "counters": {
+          "written_through": 4800,
+          "durable_through": 2400,
+          "queued_through": 4800,
+          "device_accepted_through": 2400,
+          "rendered_through": 1200
+         },
+         "pages": [
+          {
+           "page_id": "page-1",
+           "file": "/tmp/p.pcm",
+           "first_frame": 0,
+           "byte_count": 9600
+          }
+         ],
+         "state": "rendering"
+        }
+       ]
+      },
+      "receipts": [
+       {
+        "receipt_id": "r-1",
+        "call_id": "call-1",
+        "capture_instance": "capture-1",
+        "lane": "speak",
+        "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+        "parent_id": "parent-1",
+        "attempt": 0,
+        "output_epoch": 3,
+        "kind": "terminal",
+        "counters": {
+         "written_through": 4800,
+         "durable_through": 2400,
+         "queued_through": 4800,
+         "device_accepted_through": 2400,
+         "rendered_through": 1200
+        },
+        "discarded": null,
+        "uncertain": null,
+        "fence": {
+         "kind": "none",
+         "complete": false
+        },
+        "origin_capture_instance": "capture-1",
+        "post_effect_frames_rendered": null,
+        "failure": null,
+        "host_ns": "2000000000"
+       }
+      ],
+      "command_intervals": [
+       {
+        "command_generation": 4,
+        "call_id": "call-1",
+        "source_kind": "mic",
+        "capture_epoch": 2,
+        "first": 1000,
+        "end_exclusive": 9000,
+        "start_host_ns": "4000000000",
+        "end_host_ns": "4200000000"
+       }
+      ],
+      "privacy_stopped": false,
+      "call_ended": false
+     }
+    }
+   ]
+  },
+  "heartbeat": {
+   "valid": [
+    {
+     "type": "heartbeat",
+     "raw_maps": {
+      "mic": null
+     },
+     "views_revision": 3,
+     "host_ns": "5000000000"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field raw_maps missing",
+     "message": {
+      "type": "heartbeat",
+      "views_revision": 3,
+      "host_ns": "5000000000"
+     }
+    },
+    {
+     "why": "views_revision is negative",
+     "message": {
+      "type": "heartbeat",
+      "raw_maps": {
+       "mic": null
+      },
+      "views_revision": -1,
+      "host_ns": "5000000000"
+     }
+    }
+   ]
+  },
+  "views_changed": {
+   "valid": [
+    {
+     "type": "views_changed",
+     "request_id": "q-2",
+     "views": [
+      {
+       "call_id": "call-1",
+       "capture_instance": "capture-1",
+       "source_kind": "mic",
+       "source_generation": 1,
+       "capture_epoch": 2,
+       "processing_generation": 0,
+       "view_id": "mic:processed:s16le:48000",
+       "sample_rate": 48000,
+       "format": {
+        "sample_rate": 48000,
+        "channels": 1,
+        "encoding": "s16le"
+       },
+       "capture_rate": null,
+       "host_anchor_id": "capture-1:2:mic",
+       "anchor": {
+        "sample": 0,
+        "host_ns": "1000000000"
+       },
+       "processing_delay_frames": 480,
+       "resampler_delay_frames": 0,
+       "parent_view_id": null,
+       "raw_map": null
+      }
+     ],
+     "discontinuity": [
+      {
+       "source_kind": "mic",
+       "processing_generation": 1,
+       "at_sample": 48000
+      }
+     ]
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "views_changed",
+      "views": [
+       {
+        "call_id": "call-1",
+        "capture_instance": "capture-1",
+        "source_kind": "mic",
+        "source_generation": 1,
+        "capture_epoch": 2,
+        "processing_generation": 0,
+        "view_id": "mic:processed:s16le:48000",
+        "sample_rate": 48000,
+        "format": {
+         "sample_rate": 48000,
+         "channels": 1,
+         "encoding": "s16le"
+        },
+        "capture_rate": null,
+        "host_anchor_id": "capture-1:2:mic",
+        "anchor": {
+         "sample": 0,
+         "host_ns": "1000000000"
+        },
+        "processing_delay_frames": 480,
+        "resampler_delay_frames": 0,
+        "parent_view_id": null,
+        "raw_map": null
+       }
+      ],
+      "discontinuity": [
+       {
+        "source_kind": "mic",
+        "processing_generation": 1,
+        "at_sample": 48000
+       }
+      ]
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "views_changed",
+      "request_id": 12345,
+      "views": [
+       {
+        "call_id": "call-1",
+        "capture_instance": "capture-1",
+        "source_kind": "mic",
+        "source_generation": 1,
+        "capture_epoch": 2,
+        "processing_generation": 0,
+        "view_id": "mic:processed:s16le:48000",
+        "sample_rate": 48000,
+        "format": {
+         "sample_rate": 48000,
+         "channels": 1,
+         "encoding": "s16le"
+        },
+        "capture_rate": null,
+        "host_anchor_id": "capture-1:2:mic",
+        "anchor": {
+         "sample": 0,
+         "host_ns": "1000000000"
+        },
+        "processing_delay_frames": 480,
+        "resampler_delay_frames": 0,
+        "parent_view_id": null,
+        "raw_map": null
+       }
+      ],
+      "discontinuity": [
+       {
+        "source_kind": "mic",
+        "processing_generation": 1,
+        "at_sample": 48000
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "lane_prepare": {
+   "valid": [
+    {
+     "type": "lane_prepare",
+     "request_id": "q-3",
+     "control_id": "ctl-1",
+     "lane": "listen",
+     "target": "en",
+     "target_generation": 2,
+     "voice_plan": {
+      "voice_plan_id": "listen:2",
+      "lane": "listen",
+      "source_plan": {
+       "provider": "elevenlabs",
+       "model": "scribe_v3_live",
+       "view_id": "remote:processed:s16le:48000",
+       "commit": {
+        "strategy": "turn_prediction",
+        "end_of_turn_threshold": 0.9,
+        "vad_silence_threshold_secs": 1.5,
+        "safeguard_after_ms": 20000,
+        "safeguard_reply_timeout_ms": 5000
+       }
+      },
+      "translation_mode": "translate",
+      "translator_model": "claude-sonnet-5-5",
+      "translator_profile_id": "claude-sonnet-5-5:high",
+      "synthesis": {
+       "endpoint": "dialogue_ws",
+       "model": "eleven_v4_turbo",
+       "voice_id": "voice-1",
+       "preset": "auto",
+       "output_format": "pcm_48000"
+      },
+      "target": {
+       "bcp47": "en",
+       "script": null,
+       "region": null
+      },
+      "cost_policy": {
+       "mode": "observe",
+       "limit_usd_per_call_hour": null,
+       "allowed_optional_changes": []
+      },
+      "evidence": {
+       "route_status": "documented",
+       "manifest_date": "2026-12-21"
+      }
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "lane_prepare",
+      "control_id": "ctl-1",
+      "lane": "listen",
+      "target": "en",
+      "target_generation": 2,
+      "voice_plan": {
+       "voice_plan_id": "listen:2",
+       "lane": "listen",
+       "source_plan": {
+        "provider": "elevenlabs",
+        "model": "scribe_v3_live",
+        "view_id": "remote:processed:s16le:48000",
+        "commit": {
+         "strategy": "turn_prediction",
+         "end_of_turn_threshold": 0.9,
+         "vad_silence_threshold_secs": 1.5,
+         "safeguard_after_ms": 20000,
+         "safeguard_reply_timeout_ms": 5000
+        }
+       },
+       "translation_mode": "translate",
+       "translator_model": "claude-sonnet-5-5",
+       "translator_profile_id": "claude-sonnet-5-5:high",
+       "synthesis": {
+        "endpoint": "dialogue_ws",
+        "model": "eleven_v4_turbo",
+        "voice_id": "voice-1",
+        "preset": "auto",
+        "output_format": "pcm_48000"
+       },
+       "target": {
+        "bcp47": "en",
+        "script": null,
+        "region": null
+       },
+       "cost_policy": {
+        "mode": "observe",
+        "limit_usd_per_call_hour": null,
+        "allowed_optional_changes": []
+       },
+       "evidence": {
+        "route_status": "documented",
+        "manifest_date": "2026-12-21"
+       }
+      }
+     }
+    },
+    {
+     "why": "target_generation is negative",
+     "message": {
+      "type": "lane_prepare",
+      "request_id": "q-3",
+      "control_id": "ctl-1",
+      "lane": "listen",
+      "target": "en",
+      "target_generation": -1,
+      "voice_plan": {
+       "voice_plan_id": "listen:2",
+       "lane": "listen",
+       "source_plan": {
+        "provider": "elevenlabs",
+        "model": "scribe_v3_live",
+        "view_id": "remote:processed:s16le:48000",
+        "commit": {
+         "strategy": "turn_prediction",
+         "end_of_turn_threshold": 0.9,
+         "vad_silence_threshold_secs": 1.5,
+         "safeguard_after_ms": 20000,
+         "safeguard_reply_timeout_ms": 5000
+        }
+       },
+       "translation_mode": "translate",
+       "translator_model": "claude-sonnet-5-5",
+       "translator_profile_id": "claude-sonnet-5-5:high",
+       "synthesis": {
+        "endpoint": "dialogue_ws",
+        "model": "eleven_v4_turbo",
+        "voice_id": "voice-1",
+        "preset": "auto",
+        "output_format": "pcm_48000"
+       },
+       "target": {
+        "bcp47": "en",
+        "script": null,
+        "region": null
+       },
+       "cost_policy": {
+        "mode": "observe",
+        "limit_usd_per_call_hour": null,
+        "allowed_optional_changes": []
+       },
+       "evidence": {
+        "route_status": "documented",
+        "manifest_date": "2026-12-21"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "lane_commit": {
+   "valid": [
+    {
+     "type": "lane_commit",
+     "request_id": "q-4",
+     "control_id": "ctl-1",
+     "cut": {
+      "lane": "listen",
+      "target_generation": 2,
+      "source_kind": "remote",
+      "capture_epoch": 2,
+      "processing_generation": 0,
+      "cut_sample": 96000,
+      "host_ns": "3000000000",
+      "requested_target": "en",
+      "control_id": "ctl-1"
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "lane_commit",
+      "control_id": "ctl-1",
+      "cut": {
+       "lane": "listen",
+       "target_generation": 2,
+       "source_kind": "remote",
+       "capture_epoch": 2,
+       "processing_generation": 0,
+       "cut_sample": 96000,
+       "host_ns": "3000000000",
+       "requested_target": "en",
+       "control_id": "ctl-1"
+      }
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "lane_commit",
+      "request_id": 12345,
+      "control_id": "ctl-1",
+      "cut": {
+       "lane": "listen",
+       "target_generation": 2,
+       "source_kind": "remote",
+       "capture_epoch": 2,
+       "processing_generation": 0,
+       "cut_sample": 96000,
+       "host_ns": "3000000000",
+       "requested_target": "en",
+       "control_id": "ctl-1"
+      }
+     }
+    }
+   ]
+  },
+  "lane_abort": {
+   "valid": [
+    {
+     "type": "lane_abort",
+     "request_id": "q-5",
+     "control_id": "ctl-1",
+     "lane": "listen",
+     "reason": "control_expired"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "lane_abort",
+      "control_id": "ctl-1",
+      "lane": "listen",
+      "reason": "control_expired"
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "lane_abort",
+      "request_id": 12345,
+      "control_id": "ctl-1",
+      "lane": "listen",
+      "reason": "control_expired"
+     }
+    }
+   ]
+  },
+  "lane_stop": {
+   "valid": [
+    {
+     "type": "lane_stop",
+     "request_id": "q-6",
+     "control_id": "ctl-2",
+     "lane": "speak",
+     "mode": "own",
+     "at_block": 12
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "lane_stop",
+      "control_id": "ctl-2",
+      "lane": "speak",
+      "mode": "own",
+      "at_block": 12
+     }
+    },
+    {
+     "why": "at_block is negative",
+     "message": {
+      "type": "lane_stop",
+      "request_id": "q-6",
+      "control_id": "ctl-2",
+      "lane": "speak",
+      "mode": "own",
+      "at_block": -1
+     }
+    }
+   ]
+  },
+  "command_interval": {
+   "valid": [
+    {
+     "type": "command_interval",
+     "request_id": "q-7",
+     "interval": {
+      "command_generation": 4,
+      "call_id": "call-1",
+      "source_kind": "mic",
+      "capture_epoch": 2,
+      "first": 1000,
+      "end_exclusive": 9000,
+      "start_host_ns": "4000000000",
+      "end_host_ns": "4200000000"
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "command_interval",
+      "interval": {
+       "command_generation": 4,
+       "call_id": "call-1",
+       "source_kind": "mic",
+       "capture_epoch": 2,
+       "first": 1000,
+       "end_exclusive": 9000,
+       "start_host_ns": "4000000000",
+       "end_host_ns": "4200000000"
+      }
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "command_interval",
+      "request_id": 12345,
+      "interval": {
+       "command_generation": 4,
+       "call_id": "call-1",
+       "source_kind": "mic",
+       "capture_epoch": 2,
+       "first": 1000,
+       "end_exclusive": 9000,
+       "start_host_ns": "4000000000",
+       "end_host_ns": "4200000000"
+      }
+     }
+    }
+   ]
+  },
+  "progress": {
+   "valid": [
+    {
+     "type": "progress",
+     "receipt": {
+      "receipt_id": "r-1",
+      "call_id": "call-1",
+      "capture_instance": "capture-1",
+      "lane": "speak",
+      "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+      "parent_id": "parent-1",
+      "attempt": 0,
+      "output_epoch": 3,
+      "kind": "progress",
+      "counters": {
+       "written_through": 4800,
+       "durable_through": 2400,
+       "queued_through": 4800,
+       "device_accepted_through": 2400,
+       "rendered_through": 1200
+      },
+      "discarded": null,
+      "uncertain": null,
+      "fence": {
+       "kind": "none",
+       "complete": false
+      },
+      "origin_capture_instance": "capture-1",
+      "post_effect_frames_rendered": null,
+      "failure": null,
+      "host_ns": "2000000000"
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field receipt missing",
+     "message": {
+      "type": "progress"
+     }
+    },
+    {
+     "why": "receipt has the wrong type",
+     "message": {
+      "type": "progress",
+      "receipt": 12345
+     }
+    }
+   ]
+  },
+  "receipt": {
+   "valid": [
+    {
+     "type": "receipt",
+     "request_id": "q-8",
+     "receipt": {
+      "receipt_id": "r-1",
+      "call_id": "call-1",
+      "capture_instance": "capture-1",
+      "lane": "speak",
+      "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+      "parent_id": "parent-1",
+      "attempt": 0,
+      "output_epoch": 3,
+      "kind": "terminal",
+      "counters": {
+       "written_through": 4800,
+       "durable_through": 2400,
+       "queued_through": 4800,
+       "device_accepted_through": 2400,
+       "rendered_through": 1200
+      },
+      "discarded": null,
+      "uncertain": null,
+      "fence": {
+       "kind": "none",
+       "complete": false
+      },
+      "origin_capture_instance": "capture-1",
+      "post_effect_frames_rendered": null,
+      "failure": null,
+      "host_ns": "2000000000"
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "receipt",
+      "receipt": {
+       "receipt_id": "r-1",
+       "call_id": "call-1",
+       "capture_instance": "capture-1",
+       "lane": "speak",
+       "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+       "parent_id": "parent-1",
+       "attempt": 0,
+       "output_epoch": 3,
+       "kind": "terminal",
+       "counters": {
+        "written_through": 4800,
+        "durable_through": 2400,
+        "queued_through": 4800,
+        "device_accepted_through": 2400,
+        "rendered_through": 1200
+       },
+       "discarded": null,
+       "uncertain": null,
+       "fence": {
+        "kind": "none",
+        "complete": false
+       },
+       "origin_capture_instance": "capture-1",
+       "post_effect_frames_rendered": null,
+       "failure": null,
+       "host_ns": "2000000000"
+      }
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "receipt",
+      "request_id": 12345,
+      "receipt": {
+       "receipt_id": "r-1",
+       "call_id": "call-1",
+       "capture_instance": "capture-1",
+       "lane": "speak",
+       "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+       "parent_id": "parent-1",
+       "attempt": 0,
+       "output_epoch": 3,
+       "kind": "terminal",
+       "counters": {
+        "written_through": 4800,
+        "durable_through": 2400,
+        "queued_through": 4800,
+        "device_accepted_through": 2400,
+        "rendered_through": 1200
+       },
+       "discarded": null,
+       "uncertain": null,
+       "fence": {
+        "kind": "none",
+        "complete": false
+       },
+       "origin_capture_instance": "capture-1",
+       "post_effect_frames_rendered": null,
+       "failure": null,
+       "host_ns": "2000000000"
+      }
+     }
+    }
+   ]
+  },
+  "cancel_status_reply": {
+   "valid": [
+    {
+     "type": "cancel_status_reply",
+     "request_id": "q-9",
+     "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+     "result": {
+      "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+      "fenced_at_frame": 2400,
+      "irrevocable_frames": 0,
+      "effect_state_revoked": true,
+      "status": "zero_output"
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "cancel_status_reply",
+      "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+      "result": {
+       "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+       "fenced_at_frame": 2400,
+       "irrevocable_frames": 0,
+       "effect_state_revoked": true,
+       "status": "zero_output"
+      }
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "cancel_status_reply",
+      "request_id": 12345,
+      "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+      "result": {
+       "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+       "fenced_at_frame": 2400,
+       "irrevocable_frames": 0,
+       "effect_state_revoked": true,
+       "status": "zero_output"
+      }
+     }
+    }
+   ]
+  },
+  "device_route": {
+   "valid": [
+    {
+     "type": "device_route",
+     "request_id": "q-10",
+     "lane": "listen",
+     "output_epoch": 4,
+     "state": "ready",
+     "uid": "headphones-1",
+     "format": {
+      "sample_rate": 48000,
+      "channels": 2,
+      "encoding": "f32le"
+     },
+     "latency_frames": 512
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "device_route",
+      "lane": "listen",
+      "output_epoch": 4,
+      "state": "ready",
+      "uid": "headphones-1",
+      "format": {
+       "sample_rate": 48000,
+       "channels": 2,
+       "encoding": "f32le"
+      },
+      "latency_frames": 512
+     }
+    },
+    {
+     "why": "output_epoch is negative",
+     "message": {
+      "type": "device_route",
+      "request_id": "q-10",
+      "lane": "listen",
+      "output_epoch": -1,
+      "state": "ready",
+      "uid": "headphones-1",
+      "format": {
+       "sample_rate": 48000,
+       "channels": 2,
+       "encoding": "f32le"
+      },
+      "latency_frames": 512
+     }
+    }
+   ]
+  },
+  "capture_fault": {
+   "valid": [
+    {
+     "type": "capture_fault",
+     "scope": "capture",
+     "reason": "config_value_invalid"
+    },
+    {
+     "type": "capture_fault",
+     "scope": "listen",
+     "reason": "pcm_conflict",
+     "parent_key": "[\"call-1\",\"listen\",\"parent-1\",0,1]",
+     "accepted_frames": 480
+    }
+   ],
+   "invalid": [
+    {
+     "why": "accepted_frames has the wrong type",
+     "message": {
+      "type": "capture_fault",
+      "scope": "listen",
+      "reason": "pcm_conflict",
+      "accepted_frames": "480"
+     }
+    },
+    {
+     "why": "required field scope missing",
+     "message": {
+      "type": "capture_fault",
+      "reason": "config_value_invalid"
+     }
+    },
+    {
+     "why": "scope has the wrong type",
+     "message": {
+      "type": "capture_fault",
+      "scope": 12345,
+      "reason": "config_value_invalid"
+     }
+    }
+   ]
+  },
+  "privacy_stop": {
+   "valid": [
+    {
+     "type": "privacy_stop",
+     "request_id": "q-11"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "privacy_stop"
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "privacy_stop",
+      "request_id": 12345
+     }
+    }
+   ]
+  },
+  "call_end": {
+   "valid": [
+    {
+     "type": "call_end",
+     "request_id": "q-12",
+     "last_samples": {
+      "mic": 480000,
+      "remote": 480000
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "call_end",
+      "last_samples": {
+       "mic": 480000,
+       "remote": 480000
+      }
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "call_end",
+      "request_id": 12345,
+      "last_samples": {
+       "mic": 480000,
+       "remote": 480000
+      }
+     }
+    }
+   ]
+  },
+  "replay_request": {
+   "valid": [
+    {
+     "type": "replay_request",
+     "lane": "listen",
+     "interval_id": "admission-1",
+     "command_generation": 4
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field lane missing",
+     "message": {
+      "type": "replay_request",
+      "interval_id": "admission-1",
+      "command_generation": 4
+     }
+    },
+    {
+     "why": "command_generation is negative",
+     "message": {
+      "type": "replay_request",
+      "lane": "listen",
+      "interval_id": "admission-1",
+      "command_generation": -1
+     }
+    }
+   ]
+  },
+  "source_pin_result": {
+   "valid": [
+    {
+     "type": "source_pin_result",
+     "pin_id": "pin-1",
+     "ok": true
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field pin_id missing",
+     "message": {
+      "type": "source_pin_result",
+      "ok": true
+     }
+    },
+    {
+     "why": "pin_id has the wrong type",
+     "message": {
+      "type": "source_pin_result",
+      "pin_id": 12345,
+      "ok": true
+     }
+    }
+   ]
+  },
+  "shutdown": {
+   "valid": [
+    {
+     "type": "shutdown",
+     "request_id": "q-13",
+     "reason": "call_end"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "shutdown",
+      "reason": "call_end"
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "shutdown",
+      "request_id": 12345,
+      "reason": "call_end"
+     }
+    }
+   ]
+  }
+ }
+}

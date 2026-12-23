@@ -1,0 +1,13 @@
+name: An idea
+description: Suggest something Mimeet could do better.
+labels: [idea]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What would you like to do, and what gets in the way today?
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: How do you picture it working?

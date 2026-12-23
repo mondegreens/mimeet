@@ -1,0 +1,33 @@
+name: Something does not work
+description: Tell us what happened, so it can be fixed.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for taking the time. Please never paste API keys, transcripts or notes here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be reproduced?
+      placeholder: "1. Start a call in … 2. … 3. …"
+  - type: input
+    id: version
+    attributes:
+      label: Mimeet version (Mimeet › About Mimeet)
+    validations: { required: true }
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac model
+    validations: { required: true }
+  - type: dropdown
+    id: keys
+    attributes:
+      label: Which keys are set up?
+      multiple: true
+      options: [None, ElevenLabs, Soniox, Anthropic, Deepgram, Pokee]

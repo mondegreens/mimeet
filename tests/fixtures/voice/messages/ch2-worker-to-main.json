@@ -1,0 +1,386 @@
+{
+ "channel": "worker_to_main",
+ "messages": {
+  "source_event": {
+   "valid": [
+    {
+     "type": "source_event",
+     "cursor": 5,
+     "event": {
+      "kind": "final",
+      "source_event_id": "final:[\"call-1\",\"remote\",1,\"scribe-session-1\",\"segment\",7]",
+      "final": {
+       "id": {
+        "call_id": "call-1",
+        "source_kind": "remote",
+        "source_generation": 1,
+        "provider_session": "scribe-session-1",
+        "provider_segment_index": 7
+       },
+       "source_event_id": "final:[\"call-1\",\"remote\",1,\"scribe-session-1\",\"segment\",7]",
+       "immutable_text": "да",
+       "source_ref": {
+        "call_id": "call-1",
+        "capture_instance": "capture-1",
+        "source_kind": "remote",
+        "source_generation": 1,
+        "capture_epoch": 2,
+        "processing_generation": 0,
+        "view_id": "remote:processed:s16le:48000",
+        "sample_rate": 48000,
+        "format": {
+         "sample_rate": 48000,
+         "channels": 1,
+         "encoding": "s16le"
+        },
+        "capture_rate": null,
+        "host_anchor_id": "capture-1:2:remote",
+        "anchor": {
+         "sample": 0,
+         "host_ns": "1000000000"
+        },
+        "processing_delay_frames": 480,
+        "resampler_delay_frames": 0,
+        "parent_view_id": null,
+        "raw_map": null
+       },
+       "timing": {
+        "state": "pending"
+       },
+       "language": {
+        "state": "unknown"
+       },
+       "provider": "elevenlabs",
+       "owner_id": "lane",
+       "commit_cause": "turn_prediction"
+      }
+     }
+    },
+    {
+     "type": "source_event",
+     "cursor": 6,
+     "event": {
+      "kind": "gap",
+      "source_event_id": "gap:remote:2:0:4800:source_gap",
+      "source_kind": "remote",
+      "interval": {
+       "first": 0,
+       "end_exclusive": 4800
+      },
+      "reason": "source_gap"
+     }
+    },
+    {
+     "type": "source_event",
+     "cursor": 7,
+     "event": {
+      "kind": "usage",
+      "source_event_id": "usage:u-1",
+      "usage": {
+       "usage_id": "u-1",
+       "idempotency_key": "scribe-session-1:48000",
+       "call_id": "call-1",
+       "lane": "listen",
+       "provider": "elevenlabs",
+       "model": "scribe_v3_live",
+       "endpoint": "speech-to-text/realtime",
+       "voice_id": null,
+       "kind": "recognition",
+       "role": "primary",
+       "quantity": 48000,
+       "unit": "billable_samples",
+       "sample_rate": 48000,
+       "cumulative_watermark": 48000,
+       "exact": true,
+       "price_version": "2026-12-20"
+      }
+     }
+    },
+    {
+     "type": "source_event",
+     "cursor": 8,
+     "event": {
+      "kind": "unsaid",
+      "source_event_id": "unsaid:listen:a-1",
+      "lane": "listen",
+      "admission_id": "a-1",
+      "final_ids": [
+       "[\"call-1\",\"remote\",1,\"scribe-session-1\",\"segment\",7]"
+      ],
+      "reason": "worker_restarted",
+      "state": "uncertain"
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field cursor missing",
+     "message": {
+      "type": "source_event",
+      "event": {
+       "kind": "final",
+       "source_event_id": "final:[\"call-1\",\"remote\",1,\"scribe-session-1\",\"segment\",7]",
+       "final": {
+        "id": {
+         "call_id": "call-1",
+         "source_kind": "remote",
+         "source_generation": 1,
+         "provider_session": "scribe-session-1",
+         "provider_segment_index": 7
+        },
+        "source_event_id": "final:[\"call-1\",\"remote\",1,\"scribe-session-1\",\"segment\",7]",
+        "immutable_text": "да",
+        "source_ref": {
+         "call_id": "call-1",
+         "capture_instance": "capture-1",
+         "source_kind": "remote",
+         "source_generation": 1,
+         "capture_epoch": 2,
+         "processing_generation": 0,
+         "view_id": "remote:processed:s16le:48000",
+         "sample_rate": 48000,
+         "format": {
+          "sample_rate": 48000,
+          "channels": 1,
+          "encoding": "s16le"
+         },
+         "capture_rate": null,
+         "host_anchor_id": "capture-1:2:remote",
+         "anchor": {
+          "sample": 0,
+          "host_ns": "1000000000"
+         },
+         "processing_delay_frames": 480,
+         "resampler_delay_frames": 0,
+         "parent_view_id": null,
+         "raw_map": null
+        },
+        "timing": {
+         "state": "pending"
+        },
+        "language": {
+         "state": "unknown"
+        },
+        "provider": "elevenlabs",
+        "owner_id": "lane",
+        "commit_cause": "turn_prediction"
+       }
+      }
+     }
+    },
+    {
+     "why": "cursor is negative",
+     "message": {
+      "type": "source_event",
+      "cursor": -1,
+      "event": {
+       "kind": "final",
+       "source_event_id": "final:[\"call-1\",\"remote\",1,\"scribe-session-1\",\"segment\",7]",
+       "final": {
+        "id": {
+         "call_id": "call-1",
+         "source_kind": "remote",
+         "source_generation": 1,
+         "provider_session": "scribe-session-1",
+         "provider_segment_index": 7
+        },
+        "source_event_id": "final:[\"call-1\",\"remote\",1,\"scribe-session-1\",\"segment\",7]",
+        "immutable_text": "да",
+        "source_ref": {
+         "call_id": "call-1",
+         "capture_instance": "capture-1",
+         "source_kind": "remote",
+         "source_generation": 1,
+         "capture_epoch": 2,
+         "processing_generation": 0,
+         "view_id": "remote:processed:s16le:48000",
+         "sample_rate": 48000,
+         "format": {
+          "sample_rate": 48000,
+          "channels": 1,
+          "encoding": "s16le"
+         },
+         "capture_rate": null,
+         "host_anchor_id": "capture-1:2:remote",
+         "anchor": {
+          "sample": 0,
+          "host_ns": "1000000000"
+         },
+         "processing_delay_frames": 480,
+         "resampler_delay_frames": 0,
+         "parent_view_id": null,
+         "raw_map": null
+        },
+        "timing": {
+         "state": "pending"
+        },
+        "language": {
+         "state": "unknown"
+        },
+        "provider": "elevenlabs",
+        "owner_id": "lane",
+        "commit_cause": "turn_prediction"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "voice_event": {
+   "valid": [
+    {
+     "type": "voice_event",
+     "lane": "listen",
+     "event": {
+      "type": "translation_done",
+      "unit_id": "a-1:0",
+      "admission_id": "a-1"
+     }
+    },
+    {
+     "type": "voice_event",
+     "lane": "speak",
+     "event": {
+      "type": "partial",
+      "source_kind": "mic",
+      "text": "встре",
+      "language": null
+     }
+    },
+    {
+     "type": "voice_event",
+     "lane": "listen",
+     "event": {
+      "type": "source_health",
+      "source_kind": "remote",
+      "reason": "session_failed",
+      "provider": "elevenlabs",
+      "detail": "http_401: invalid api key"
+     }
+    },
+    {
+     "type": "voice_event",
+     "lane": "speak",
+     "event": {
+      "type": "source_health",
+      "source_kind": "mic",
+      "reason": "session_ready",
+      "provider": "local"
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field lane missing",
+     "message": {
+      "type": "voice_event",
+      "event": {
+       "type": "translation_done",
+       "unit_id": "a-1:0",
+       "admission_id": "a-1"
+      }
+     }
+    },
+    {
+     "why": "lane has the wrong type",
+     "message": {
+      "type": "voice_event",
+      "lane": 12345,
+      "event": {
+       "type": "translation_done",
+       "unit_id": "a-1:0",
+       "admission_id": "a-1"
+      }
+     }
+    },
+    {
+     "why": "source health with a reason it does not have",
+     "message": {
+      "type": "voice_event",
+      "lane": "listen",
+      "event": {
+       "type": "source_health",
+       "source_kind": "remote",
+       "reason": "degraded",
+       "provider": "elevenlabs"
+      }
+     }
+    },
+    {
+     "why": "source health naming no recognizer",
+     "message": {
+      "type": "voice_event",
+      "lane": "listen",
+      "event": {
+       "type": "source_health",
+       "source_kind": "remote",
+       "reason": "session_ready",
+       "provider": "openai"
+      }
+     }
+    }
+   ]
+  },
+  "keys_request": {
+   "valid": [
+    {
+     "type": "keys_request",
+     "request_id": "q-40",
+     "vendors": [
+      "elevenlabs",
+      "anthropic"
+     ]
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "keys_request",
+      "vendors": [
+       "elevenlabs",
+       "anthropic"
+      ]
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "keys_request",
+      "request_id": 12345,
+      "vendors": [
+       "elevenlabs",
+       "anthropic"
+      ]
+     }
+    }
+   ]
+  },
+  "replay_page_end": {
+   "valid": [
+    {
+     "type": "replay_page_end",
+     "through_cursor": 8,
+     "more": false
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field through_cursor missing",
+     "message": {
+      "type": "replay_page_end",
+      "more": false
+     }
+    },
+    {
+     "why": "through_cursor is negative",
+     "message": {
+      "type": "replay_page_end",
+      "through_cursor": -1,
+      "more": false
+     }
+    }
+   ]
+  }
+ }
+}

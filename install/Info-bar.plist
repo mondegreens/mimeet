@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>io.meetingcopilot.bar</string>
+	<key>CFBundleName</key><string>Mimeet</string>
+	<key>CFBundleDisplayName</key><string>Mimeet</string>
+	<key>CFBundleShortVersionString</key><string>0.1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>LSMinimumSystemVersion</key><string>14.2</string>
+	<key>NSAudioCaptureUsageDescription</key><string>Mimeet records the other side of a call from the call app's sound to write the transcript.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Mimeet records your microphone during a call to write the transcript, and records your voice once when you make your translation voice.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key><string>Mimeet reads your calendar on this Mac to prepare your upcoming meetings.</string>
+	<key>NSRemindersFullAccessUsageDescription</key><string>Mimeet adds the promises you choose to Reminders.</string>
+</dict>
+</plist>
