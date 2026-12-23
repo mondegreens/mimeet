@@ -1,6 +1,10 @@
 # The checks that need no audio device, screen, model download or key: the engine's types and the test suites that run on any Mac.
 name: tests
-on: [push, pull_request]
+# a release tag names a commit that already ran on main, so tags start nothing
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
