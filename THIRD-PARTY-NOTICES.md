@@ -1,11 +1,12 @@
 # Acknowledgements
 
 Mimeet is MIT-licensed. It includes or uses the following software and models, each under its own license.
+The full license texts of everything included in the app are inside it: `Mimeet.app/Contents/Resources/licenses/`.
 
 ## Included in the app
 
 - FluidAudio 0.18.4 (on-device speech): FluidInference, Apache License 2.0
-- WebRTC audio processing (the echo canceller AEC3), from webrtc-audio-processing 2.1: The WebRTC project authors, BSD-3-Clause, with Google's additional patent grant (full texts in the app: Contents/Resources/licenses/)
+- WebRTC audio processing (the echo canceller AEC3), from webrtc-audio-processing 2.1: The WebRTC project authors, BSD-3-Clause, with Google's additional patent grant
 - Abseil headers 20260817 (used by the echo canceller): The Abseil Authors, Apache License 2.0
 - Node.js runtime: Node.js contributors, MIT and the licenses in Node's LICENSE file (OpenSSL, V8, ICU, libuv and others)
 - better-sqlite3 13.1.1: Joshua Wise, MIT; SQLite: public domain

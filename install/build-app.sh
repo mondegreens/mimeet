@@ -38,8 +38,8 @@ for b in copilot-capture copilot-localspeech Mimeet copilot-voiceout copilot-eng
 mkdir -p "$APP/Contents/Resources"; cp -R build/engine/engine build/engine/config "$APP/Contents/Resources/"
 # the third-party licences travel with the app (release research)
 cp THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/"
-# the echo canceller's own license texts (BSD-3 asks for its notice beside the binary)
-mkdir -p "$APP/Contents/Resources/licenses"; cp swift/Sources/MCAEC3/LICENSE-webrtc swift/Sources/MCAEC3/PATENTS-webrtc swift/Sources/MCAEC3/LICENSE-abseil "$APP/Contents/Resources/licenses/"
+# and their full texts, which the licences ask for in every copy
+install/licenses.sh "$APP/Contents/Resources/licenses"
 # the document-search model download, run by the setup window on a Mac without the repo
 cp install/provision-embedder.sh "$APP/Contents/Resources/provision-embedder.sh"
 # the app icon: install/AppIcon.icon compiled by install/make-icon.sh (Assets.car: macOS 26 glass + flat set; .icns: fallback)

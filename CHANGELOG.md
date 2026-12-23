@@ -3,6 +3,11 @@
 All notable changes to Mimeet are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-23
+
+### Added
+- The full license texts of the third-party software inside the app, in `Mimeet.app/Contents/Resources/licenses/`.
+
 ## [0.1.0] - 2026-12-23
 
 The first public release.
@@ -18,4 +23,5 @@ The first public release.
 - Keys and settings carried to another Mac in one file locked with a passphrase.
 - Signed with an Apple Developer ID and notarized by Apple.
 
+[0.1.1]: https://github.com/mondegreens/mimeet/releases/tag/v0.1.1
 [0.1.0]: https://github.com/mondegreens/mimeet/releases/tag/v0.1.0

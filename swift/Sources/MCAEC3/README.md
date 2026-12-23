@@ -1,4 +1,4 @@
-# MCAEC3: WebRTC AEC3 for capture's echo cancellation (spec B1-09, open problem P1)
+# MCAEC3: WebRTC AEC3 for capture's echo cancellation
 
 What it is: the echo canceller of WebRTC (AEC3) and only what it needs, behind a C interface (`include/mc_aec.h`):
 16/32/48 kHz mono, 10 ms frames via the checked `mc_aec_create_rate` / `mc_aec_*_frame` interface.
@@ -9,9 +9,9 @@ The normal AEC3 output is retained; no internal linear-output patch. This interf
 Where it comes from:
 - `webrtc/`: a subset of webrtc-audio-processing 2.1 (freedesktop.org, the PulseAudio packaging of WebRTC's audio processing),
   `https://freedesktop.org/software/pulseaudio/webrtc-audio-processing/webrtc-audio-processing-2.1.tar.xz`, 604,192 bytes,
-  SHA-256 `ae9302824b2038d394f10213cab05312c564a038434269f11dbf68f511f9f9fe`, downloaded 18 Dec 2026 with the owner's yes.
+  SHA-256 `ae9302824b2038d394f10213cab05312c564a038434269f11dbf68f511f9f9fe`, downloaded 18 Dec 2026.
   Licence: BSD 3-clause (`LICENSE-webrtc`) with Google's patent grant (`PATENTS-webrtc`). Files unchanged but one comment line in
-  `rtc_base/memory/aligned_malloc.cc` (an upstream reference link, removed by the export's privacy scan; no code changed).
+  `rtc_base/memory/aligned_malloc.cc` (an upstream reference link, removed; no code changed).
 - `abseil/`: the 35 abseil headers that subset includes, from abseil 20260817 (Apache 2.0, `LICENSE-abseil`). One change:
   `absl/base/nullability.h` ends with the `absl::Nullable` / `absl::Nonnull` aliases that WebRTC 2.1 still uses and newer
   abseil removed (marked in the file). No abseil library is linked: `absl_compat.cc` gives the two number formatters
