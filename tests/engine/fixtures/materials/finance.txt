@@ -1,0 +1,4 @@
+Cloud spend summary
+In October the cloud bill was 40,200 dollars, down 8 percent from September.
+Most of the saving came from reserved instances on the database tier.
+The forecast for November is 41,000 dollars.

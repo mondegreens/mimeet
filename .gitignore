@@ -1,0 +1,12 @@
+# build output
+build/
+.build/
+.build-*/
+node_modules/
+
+# recordings and call data
+*.wav
+*.ring
+*.sqlite*
+
+.DS_Store

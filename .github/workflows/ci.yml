@@ -1,0 +1,27 @@
+# The checks that need no audio device, screen, model download or key: the engine's types and the test suites that run on any Mac.
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce   # v7.2.0
+        with:
+          node-version: '22'
+      - name: Engine dependencies
+        working-directory: engine
+        run: npm ci
+      - name: Dependency audit
+        working-directory: engine
+        run: npm audit --omit=dev --audit-level=high
+      - name: Types
+        working-directory: engine
+        run: node_modules/.bin/tsc -p . --noEmit
+      - name: Swift build
+        working-directory: swift
+        run: swift build -c release
+      - name: Tests on mocks
+        run: node tests/run.mjs links ask-readers ask-verify library pdf files-fuzz notes notes-injection context spend hearing folder-access new-meeting transfer voice-clone voice

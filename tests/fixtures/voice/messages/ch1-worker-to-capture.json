@@ -1,0 +1,494 @@
+{
+ "channel": "worker_to_capture",
+ "messages": {
+  "worker_hello": {
+   "valid": [
+    {
+     "type": "worker_hello",
+     "worker_instance": "worker-1",
+     "pid": 4242,
+     "protocol": 1,
+     "call_id": "call-1"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field worker_instance missing",
+     "message": {
+      "type": "worker_hello",
+      "pid": 4242,
+      "protocol": 1,
+      "call_id": "call-1"
+     }
+    },
+    {
+     "why": "pid is negative",
+     "message": {
+      "type": "worker_hello",
+      "worker_instance": "worker-1",
+      "pid": -1,
+      "protocol": 1,
+      "call_id": "call-1"
+     }
+    }
+   ]
+  },
+  "lane_ready": {
+   "valid": [
+    {
+     "type": "lane_ready",
+     "control_id": "ctl-1",
+     "lane": "listen",
+     "target_generation": 2,
+     "first_unit_ready": true
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field control_id missing",
+     "message": {
+      "type": "lane_ready",
+      "lane": "listen",
+      "target_generation": 2,
+      "first_unit_ready": true
+     }
+    },
+    {
+     "why": "target_generation is negative",
+     "message": {
+      "type": "lane_ready",
+      "control_id": "ctl-1",
+      "lane": "listen",
+      "target_generation": -1,
+      "first_unit_ready": true
+     }
+    }
+   ]
+  },
+  "lane_prepare_failed": {
+   "valid": [
+    {
+     "type": "lane_prepare_failed",
+     "control_id": "ctl-1",
+     "lane": "listen",
+     "reason": "target_unsupported"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field control_id missing",
+     "message": {
+      "type": "lane_prepare_failed",
+      "lane": "listen",
+      "reason": "target_unsupported"
+     }
+    },
+    {
+     "why": "control_id has the wrong type",
+     "message": {
+      "type": "lane_prepare_failed",
+      "control_id": 12345,
+      "lane": "listen",
+      "reason": "target_unsupported"
+     }
+    }
+   ]
+  },
+  "pcm_block": {
+   "valid": [
+    {
+     "type": "pcm_block",
+     "block": {
+      "call_id": "call-1",
+      "lane": "speak",
+      "parent_id": "parent-1",
+      "attempt": 0,
+      "output_epoch": 3,
+      "target_generation": 1,
+      "first_frame": 0,
+      "frame_count": 4800,
+      "page_id": "page-1",
+      "file": "/tmp/p.pcm",
+      "byte_offset": 0,
+      "byte_count": 9600,
+      "format": {
+       "sample_rate": 48000,
+       "channels": 1,
+       "encoding": "s16le"
+      },
+      "predecessor_first_frame": null,
+      "written": true
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field block missing",
+     "message": {
+      "type": "pcm_block"
+     }
+    },
+    {
+     "why": "block has the wrong type",
+     "message": {
+      "type": "pcm_block",
+      "block": 12345
+     }
+    }
+   ]
+  },
+  "parent_end": {
+   "valid": [
+    {
+     "type": "parent_end",
+     "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+     "final_frame_count": 4800,
+     "generation": "complete"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field parent_key missing",
+     "message": {
+      "type": "parent_end",
+      "final_frame_count": 4800,
+      "generation": "complete"
+     }
+    },
+    {
+     "why": "final_frame_count is negative",
+     "message": {
+      "type": "parent_end",
+      "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+      "final_frame_count": -1,
+      "generation": "complete"
+     }
+    }
+   ]
+  },
+  "cancel_status": {
+   "valid": [
+    {
+     "type": "cancel_status",
+     "request_id": "q-20",
+     "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+     "reason": "synthesis_protocol_error"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "cancel_status",
+      "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+      "reason": "synthesis_protocol_error"
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "cancel_status",
+      "request_id": 12345,
+      "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+      "reason": "synthesis_protocol_error"
+     }
+    }
+   ]
+  },
+  "cancel_lane": {
+   "valid": [
+    {
+     "type": "cancel_lane",
+     "lane": "speak",
+     "target_generation": 1,
+     "reason": "cancelled_by_person",
+     "cancelled_parents": [
+      "[\"call-1\",\"speak\",\"parent-1\",0,3]"
+     ]
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field lane missing",
+     "message": {
+      "type": "cancel_lane",
+      "target_generation": 1,
+      "reason": "cancelled_by_person",
+      "cancelled_parents": [
+       "[\"call-1\",\"speak\",\"parent-1\",0,3]"
+      ]
+     }
+    },
+    {
+     "why": "target_generation is negative",
+     "message": {
+      "type": "cancel_lane",
+      "lane": "speak",
+      "target_generation": -1,
+      "reason": "cancelled_by_person",
+      "cancelled_parents": [
+       "[\"call-1\",\"speak\",\"parent-1\",0,3]"
+      ]
+     }
+    }
+   ]
+  },
+  "lane_status": {
+   "valid": [
+    {
+     "type": "lane_status",
+     "lane": "speak",
+     "backlog": {
+      "unsynthesized_ms": 0,
+      "unsynthesized_chars": 0,
+      "unrendered_ms": 300,
+      "delayed": false
+     },
+     "source_health": "ok",
+     "counts": {
+      "said": 3,
+      "unsaid": 0,
+      "uncertain": 0,
+      "cancelled_by_person": 1
+     },
+     "timing": {
+      "first_pcm_ms": 420,
+      "complete_pcm_ms": null,
+      "first_render_ms": 560
+     },
+     "faults": [
+      {
+       "reason": "config_value_invalid",
+       "since_host_ns": "6000000000"
+      }
+     ]
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field lane missing",
+     "message": {
+      "type": "lane_status",
+      "backlog": {
+       "unsynthesized_ms": 0,
+       "unsynthesized_chars": 0,
+       "unrendered_ms": 300,
+       "delayed": false
+      },
+      "source_health": "ok",
+      "counts": {
+       "said": 3,
+       "unsaid": 0,
+       "uncertain": 0,
+       "cancelled_by_person": 1
+      },
+      "timing": {
+       "first_pcm_ms": 420,
+       "complete_pcm_ms": null,
+       "first_render_ms": 560
+      },
+      "faults": [
+       {
+        "reason": "config_value_invalid",
+        "since_host_ns": "6000000000"
+       }
+      ]
+     }
+    },
+    {
+     "why": "lane has the wrong type",
+     "message": {
+      "type": "lane_status",
+      "lane": 12345,
+      "backlog": {
+       "unsynthesized_ms": 0,
+       "unsynthesized_chars": 0,
+       "unrendered_ms": 300,
+       "delayed": false
+      },
+      "source_health": "ok",
+      "counts": {
+       "said": 3,
+       "unsaid": 0,
+       "uncertain": 0,
+       "cancelled_by_person": 1
+      },
+      "timing": {
+       "first_pcm_ms": 420,
+       "complete_pcm_ms": null,
+       "first_render_ms": 560
+      },
+      "faults": [
+       {
+        "reason": "config_value_invalid",
+        "since_host_ns": "6000000000"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "lane_fault": {
+   "valid": [
+    {
+     "type": "lane_fault",
+     "lane": "speak",
+     "reason": "translation_timeout"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field lane missing",
+     "message": {
+      "type": "lane_fault",
+      "reason": "translation_timeout"
+     }
+    },
+    {
+     "why": "lane has the wrong type",
+     "message": {
+      "type": "lane_fault",
+      "lane": 12345,
+      "reason": "translation_timeout"
+     }
+    }
+   ]
+  },
+  "pcm_checkpoint_ack": {
+   "valid": [
+    {
+     "type": "pcm_checkpoint_ack",
+     "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+     "durable_through": 2400
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field parent_key missing",
+     "message": {
+      "type": "pcm_checkpoint_ack",
+      "durable_through": 2400
+     }
+    },
+    {
+     "why": "durable_through is negative",
+     "message": {
+      "type": "pcm_checkpoint_ack",
+      "parent_key": "[\"call-1\",\"speak\",\"parent-1\",0,3]",
+      "durable_through": -1
+     }
+    }
+   ]
+  },
+  "receipt_ack": {
+   "valid": [
+    {
+     "type": "receipt_ack",
+     "receipt_id": "r-1"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field receipt_id missing",
+     "message": {
+      "type": "receipt_ack"
+     }
+    },
+    {
+     "why": "receipt_id has the wrong type",
+     "message": {
+      "type": "receipt_ack",
+      "receipt_id": 12345
+     }
+    }
+   ]
+  },
+  "call_end_complete": {
+   "valid": [
+    {
+     "type": "call_end_complete",
+     "sources": [
+      {
+       "source_kind": "mic",
+       "drained": "complete"
+      },
+      {
+       "source_kind": "remote",
+       "drained": "timeout"
+      }
+     ]
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field sources missing",
+     "message": {
+      "type": "call_end_complete"
+     }
+    },
+    {
+     "why": "sources has the wrong type",
+     "message": {
+      "type": "call_end_complete",
+      "sources": 12345
+     }
+    }
+   ]
+  },
+  "source_pin": {
+   "valid": [
+    {
+     "type": "source_pin",
+     "pin_id": "pin-1",
+     "kind": "remote",
+     "from_sample": 1000,
+     "to_sample": 9000
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field pin_id missing",
+     "message": {
+      "type": "source_pin",
+      "kind": "remote",
+      "from_sample": 1000,
+      "to_sample": 9000
+     }
+    },
+    {
+     "why": "from_sample is negative",
+     "message": {
+      "type": "source_pin",
+      "pin_id": "pin-1",
+      "kind": "remote",
+      "from_sample": -1,
+      "to_sample": 9000
+     }
+    }
+   ]
+  },
+  "source_unpin": {
+   "valid": [
+    {
+     "type": "source_unpin",
+     "pin_id": "pin-1"
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field pin_id missing",
+     "message": {
+      "type": "source_unpin"
+     }
+    },
+    {
+     "why": "pin_id has the wrong type",
+     "message": {
+      "type": "source_unpin",
+      "pin_id": 12345
+     }
+    }
+   ]
+  }
+ }
+}

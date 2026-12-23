@@ -1,0 +1,140 @@
+{
+ "channel": "main_to_worker",
+ "messages": {
+  "main_hello": {
+   "valid": [
+    {
+     "type": "main_hello",
+     "request_id": "q-30",
+     "consumer": "main",
+     "after_cursor": 17
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "main_hello",
+      "consumer": "main",
+      "after_cursor": 17
+     }
+    },
+    {
+     "why": "after_cursor is negative",
+     "message": {
+      "type": "main_hello",
+      "request_id": "q-30",
+      "consumer": "main",
+      "after_cursor": -1
+     }
+    }
+   ]
+  },
+  "consumer_ack": {
+   "valid": [
+    {
+     "type": "consumer_ack",
+     "cursor": 18
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field cursor missing",
+     "message": {
+      "type": "consumer_ack"
+     }
+    },
+    {
+     "why": "cursor is negative",
+     "message": {
+      "type": "consumer_ack",
+      "cursor": -1
+     }
+    }
+   ]
+  },
+  "source_context": {
+   "valid": [
+    {
+     "type": "source_context",
+     "glossary": [
+      {
+       "term": "Mimeet"
+      }
+     ],
+     "context": {
+      "participants": [
+       "Alex"
+      ],
+      "meeting_terms": [
+       "roadmap"
+      ]
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field glossary missing",
+     "message": {
+      "type": "source_context",
+      "context": {
+       "participants": [
+        "Alex"
+       ],
+       "meeting_terms": [
+        "roadmap"
+       ]
+      }
+     }
+    },
+    {
+     "why": "glossary has the wrong type",
+     "message": {
+      "type": "source_context",
+      "glossary": 12345,
+      "context": {
+       "participants": [
+        "Alex"
+       ],
+       "meeting_terms": [
+        "roadmap"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "keys_reply": {
+   "valid": [
+    {
+     "type": "keys_reply",
+     "request_id": "q-31",
+     "keys": {
+      "elevenlabs": "test-key"
+     }
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field request_id missing",
+     "message": {
+      "type": "keys_reply",
+      "keys": {
+       "elevenlabs": "test-key"
+      }
+     }
+    },
+    {
+     "why": "request_id has the wrong type",
+     "message": {
+      "type": "keys_reply",
+      "request_id": 12345,
+      "keys": {
+       "elevenlabs": "test-key"
+      }
+     }
+    }
+   ]
+  }
+ }
+}

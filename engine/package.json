@@ -1,0 +1,24 @@
+{
+  "name": "copilot-engine",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.23.4"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types src/main.ts",
+    "test": "node ../tests/run.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3": "13.1.1",
+    "onnxruntime-node": "1.31.1",
+    "ws": "8.23.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "22.20.7",
+    "@types/ws": "8.18.2",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}
