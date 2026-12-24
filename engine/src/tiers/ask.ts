@@ -134,8 +134,9 @@ export class AskEngine {
     const usedE = earlier.slice(0, nE);
     const vol = [...(useWhole ? [] : pieces), ...eLines.slice(0, nE), ...ask].join('\n');
     const scope = `${win.cut ? `the call from ${clock(win.kept[0]?.t ?? 0)}` : 'the whole call'}${files.length ? (useWhole ? ', its files whole' : ', the best pieces of its files') : ''}`;
+    // what was read includes what is sent beside each text: a file's name and place, an earlier meeting's name and date (the answer names them)
     return { files: useWhole ? wholeFiles : [], blocks: win.blocks, vol, scope,
-      known: [...win.kept.map((l) => l.text), ...(useWhole ? files.map((f) => f.text) : snips.map((x) => x.text)), ...usedE.map((x) => x.text), q, this.d.filter.briefText] };
+      known: [...win.kept.map((l) => l.text), ...(useWhole ? files.flatMap((f) => [f.doc, f.text]) : snips.flatMap((x) => [x.doc, x.locator, x.text])), ...usedE.flatMap((x) => [x.meeting, x.date, x.file ?? '', x.text]), q, this.d.filter.briefText] };
   }
 
   private async ask(reader: Reader, f: Frame, signal: AbortSignal, hintId: string): Promise<CallResult> {

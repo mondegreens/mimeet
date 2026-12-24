@@ -68,7 +68,8 @@ export async function answerOverContext(question: string, passages: Passage[], o
     ...(o.ledger ? { spend: { ledger: o.ledger, callId: o.callId ?? 'library', cls: 'library_answer' } } : {}) }).catch(() => null);
   if (!r?.ok) return { failed: refusalWords('Anthropic', r?.cls) };
   const a = parseAnswer(r.text, new Set(passages.map((p) => p.id)));
-  return a ? checked(a, [...passages.map((p) => p.text), question]) : { failed: UNREADABLE };
+  // what was read is what passageLines sent: an answer names the meeting, its date and the file, so their numbers are read too
+  return a ? checked(a, [...passages.flatMap((p) => [p.meeting, p.date, ...(p.file ? [p.file, p.locator ?? ''] : []), p.text]), question]) : { failed: UNREADABLE };
 }
 
 export type WholeMeeting = { id: string; dir: string; text: string };
