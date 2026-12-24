@@ -8,8 +8,10 @@ export type FilterResult = { text: string; removed: string[] };
 /** Any script's digits as ASCII digits: "４２" and "٤٢" are 42. Unicode keeps each script's ten digits in a row. */
 const asciiDigits = (t: string): string => t.replace(/\p{Nd}/gu, (c) => { let z = c.codePointAt(0)!; const cp = z;
   while (/\p{Nd}/u.test(String.fromCodePoint(z - 1))) z--; return String((cp - z) % 10); });
-/** "1,200", "1 200" and "1200" are one number; "3.5" and "3,5" are one number. */
-const numbersIn = (t: string): string[] => (asciiDigits(t).match(/\d+(?:[.,\s\u00a0\u202f]\d+)*/g) ?? []).map((n) => n.replace(/[\s\u00a0\u202f]/g, '').replace(/,(?=\d{3}\b)/g, '').replace(',', '.'));
+/** "1,200", "1 200" and "1200" are one number; "3.5" and "3,5" are one number. A space joins digits only as a thousands separator
+ *  (groups of 3 digits, never a tab or a line break): "1200 1500" are two numbers. A leading zero is not part of the number: "05" is 5,
+ *  "09:30" is 9 and 30. */
+const numbersIn = (t: string): string[] => (asciiDigits(t).match(/(?:\d{1,3}(?:\p{Zs}\d{3})+(?!\d)|\d+)(?:[.,]\d+)*/gu) ?? []).map((n) => n.replace(/\p{Zs}/gu, '').replace(/,(?=\d{3}\b)/g, '').replace(',', '.').replace(/^0+(?=\d)/, ''));
 
 /** Between two sentences: a dot inside a number ("3.5") or a name ends none. */
 const BETWEEN_SENTENCES = /(?<=[.!?])\s+|(?<=[。！？])\s*/u;
