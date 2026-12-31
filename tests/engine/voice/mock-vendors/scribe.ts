@@ -17,11 +17,11 @@ export const SCRIBE_AUDIO_FORMATS = ['pcm_8000', 'pcm_16000', 'pcm_22050', 'pcm_
 export const SCRIBE_STRATEGIES = ['manual', 'vad', 'turn_prediction'];
 export const PROFILE_QUERY_PARAMS = [
   'model_id', 'audio_format', 'commit_strategy', 'end_of_turn_threshold', 'vad_silence_threshold_secs', 'include_timestamps',
-  'include_language_detection', 'diarize', 'multilang_mode', 'keyterms',
+  'include_language_detection', 'diarize', 'multilang_mode', 'keyterms', 'language_code', 'secondary_languages',
 ];
 export const DOCUMENTED_QUERY_PARAMS = [
   ...PROFILE_QUERY_PARAMS, 'num_channels', 'eager_end_of_turn_threshold', 'filter_background_audio', 'keepalive_interval_ms',
-  'language_code', 'entity_redaction', 'entity_detection', 'transcript_edit', 'token', 'no_verbatim',
+  'entity_redaction', 'entity_detection', 'transcript_edit', 'token', 'no_verbatim',
 ];
 export const MAX_KEYTERMS = 100;
 export const MAX_KEYTERM_CHARS = 1000;
@@ -62,6 +62,7 @@ export function validateScribeQuery(query: URLSearchParams, strictProfile: boole
   if (eager !== null && eager > (endOfTurn ?? 0.9)) return 'eager_end_of_turn_threshold above end_of_turn_threshold';
   if (query.get('multilang_mode') === 'true' && model !== 'scribe_v3_live') return 'multilang_mode needs scribe_v3_live';
   if (query.get('filter_background_audio') === 'true' && query.get('include_timestamps') === 'true') return 'filter_background_audio is incompatible with include_timestamps';
+  if (query.has('secondary_languages') && !query.has('language_code')) return 'secondary_languages needs language_code';
   const terms = query.getAll('keyterms');
   if (terms.length > MAX_KEYTERMS) return 'too_many_terms';
   if (terms.reduce((sum, term) => sum + term.length, 0) > MAX_KEYTERM_CHARS) return 'too_many_characters';

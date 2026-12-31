@@ -8,33 +8,37 @@ import UniformTypeIdentifiers
 struct RootView: View {
     @ObservedObject var m = AppModel.shared
     @ObservedObject var live = AppModel.shared.live
+    /// Whether the window follows the recorder and the engine; a picture of it (tests) shows what it was given.
+    var follows = true
     var body: some View {
         NavigationSplitView(columnVisibility: $m.sidebar) {
-            SidebarView().navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 340)
-        } detail: {
-            Group {
-                switch m.screen ?? .home {
-                case .home: HomeView()
-                // keyed by the form object, not the folder: a new meeting's first Prepare gives it a folder mid-run, and the view must
-                // keep observing the same form (keyed by folder it was rebuilt and its Preparation panel stopped updating)
-                case .setup(let dir): let sm = m.setupModel(dir); SetupView(model: sm).id(ObjectIdentifier(sm))
-                case .meeting(let dir): if dir == live.callDir { LiveView() } else { DoneView(dir: dir).id(dir) }
-                }
-            }
-            .frame(minWidth: 640, maxWidth: .infinity, maxHeight: .infinity)
-            // a call the copilot could not start has no live screen to show it on: it is said on top of every screen
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if let f = live.faults["call_start"], (f["state"] as? String) == "down" {
-                    Label("Mimeet could not start on this call, so it has no notes yet. Recording continues. \(f["reason"] as? String ?? "")", systemImage: "exclamationmark.octagon")
-                        .font(.callout).foregroundStyle(.red).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16).padding(.vertical, 8).background(Color.red.opacity(0.1)).cov("app.call_start_failed")
-                }
+            SidebarView().sidebarGround().navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 340)
+        } detail: { page }
+        .frame(minWidth: 940, minHeight: 620).looked(ground: false)
+        .sheet(isPresented: $m.showShortcuts) { ShortcutsView().looked().cov("app.shortcuts") }
+        .alert(m.alertText ?? "", isPresented: Binding(get: { m.alertText != nil }, set: { if !$0 { m.alertText = nil } })) { Button("OK") { m.alertText = nil } }
+        .onAppear { if follows { m.appear() } }
+    }
+    /// The open screen beside the sidebar.
+    var page: some View {
+        Group {
+            switch m.screen ?? .home {
+            case .home: HomeView()
+            // keyed by the form object, not the folder: a new meeting's first Prepare gives it a folder mid-run, and the view must
+            // keep observing the same form (keyed by folder it was rebuilt and its Preparation panel stopped updating)
+            case .setup(let dir): let sm = m.setupModel(dir); SetupView(model: sm).id(ObjectIdentifier(sm))
+            case .meeting(let dir): if dir == live.callDir { LiveView() } else { DoneView(dir: dir).id(dir) }
             }
         }
-        .frame(minWidth: 940, minHeight: 620)
-        .sheet(isPresented: $m.showShortcuts) { ShortcutsView().cov("app.shortcuts") }
-        .alert(m.alertText ?? "", isPresented: Binding(get: { m.alertText != nil }, set: { if !$0 { m.alertText = nil } })) { Button("OK") { m.alertText = nil } }
-        .onAppear { m.appear() }
+        .frame(minWidth: 640, maxWidth: .infinity, maxHeight: .infinity).looked().pageBar()
+        // a call that could not be started has no live screen to show it on: it is said on top of every screen
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let f = live.faults["call_start"], (f["state"] as? String) == "down" {
+                Label("Mimeet could not start on this call, so it has no notes yet. Recording continues. \(f["reason"] as? String ?? "")", systemImage: "exclamationmark.octagon")
+                    .font(.callout).foregroundStyle(.red).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 8).background(Color.red.opacity(0.1)).cov("app.call_start_failed")
+            }
+        }
     }
 }
 
@@ -46,15 +50,34 @@ struct StatusDotLabel: LabelStyle {
 
 // ---- shared surfaces ----
 extension View {
-    /// The one text field look (the system's bordered field draws a white box with a grey frame inside a white card in the
-    /// light theme): no frame, a soft fill that reads in both themes, 8-pt corners
-    func fieldSurface(_ radius: CGFloat = 8, vertical: CGFloat = 6) -> some View {
-        self.textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, vertical)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: radius))
+    /// Who said it, as the site draws a line of a call: a bar in their colour down its side. Classic colours the name instead.
+    @ViewBuilder func saidBy(_ color: Color) -> some View {
+        if Look.isMimeet { self.padding(.leading, 11).overlay(alignment: .leading) { Capsule().fill(color).frame(width: 3) } } else { self }
     }
-    /// A raised surface: Liquid Glass on macOS 26 and later (`glass`), a card that stays raised in both themes before it.
-    @ViewBuilder func surface(_ radius: CGFloat = 12, glass: Bool = false) -> some View {
-        if glass, #available(macOS 26.0, *) { self.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
+    /// The chosen row of the sidebar: a shade off its ground, for the page beside it is what is read; Classic leaves it to the Mac.
+    @ViewBuilder func chosenRow(_ on: Bool) -> some View {
+        if Look.isMimeet {
+            self.foregroundStyle(Look.ink).listRowBackground(RoundedRectangle(cornerRadius: 10).fill(on ? Look.chosen : .clear).padding(.horizontal, 10).background(PlainSelection()))
+        } else { self }
+    }
+    @ViewBuilder func sidebarGround() -> some View {
+        if Look.isMimeet { self.scrollContentBackground(.hidden).background { Look.side.ignoresSafeArea() } } else { self }
+    }
+    /// The one text field look (the system's bordered field draws a white box with a grey frame inside a white card in the
+    /// light theme): no frame, a soft fill that reads in both themes
+    @ViewBuilder func fieldSurface(_ radius: CGFloat = 8, vertical: CGFloat = 6) -> some View {
+        let field = self.textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, vertical)
+        if Look.isMimeet { field.controlGround(radius + 2) } else { field.background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: radius)) }
+    }
+    /// A raised surface: Liquid Glass on macOS 26 and later (`glass`), a card that stays raised in both themes before it; the site's flat
+    /// soft ground in its look.
+    /// `typed`: a field or a button, so it has the tone of one.
+    @ViewBuilder func surface(_ radius: CGFloat = 12, glass: Bool = false, typed: Bool = false) -> some View {
+        if Look.isMimeet {
+            if glass || typed { self.background(Look.soft, in: RoundedRectangle(cornerRadius: 16)) }
+            else { self.environment(\.onCard, true).background(Look.card, in: RoundedRectangle(cornerRadius: radius + 4)) }
+        }
+        else if glass, #available(macOS 26.0, *) { self.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
         else { self.background(TS.card, in: RoundedRectangle(cornerRadius: radius)).overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Color.primary.opacity(0.08))) }
     }
 }
@@ -160,14 +183,14 @@ struct SidebarView: View {
     @AppStorage("sidebar.showAllPast") private var showAllPast = false
     var body: some View {
         List(selection: $m.screen) {
-            Label("Home", systemImage: "house").tag(Screen.home)
+            Label { Text("Home") } icon: { Image(systemName: "house") }.fontWeight(Look.isMimeet ? .semibold : nil).tag(Screen.home).chosenRow(m.screen ?? .home == .home)
             let notHeld = m.notHeld, held = Set(notHeld.map(\.id))
             let now = m.items.filter { $0.kind == .live }, up = m.items.filter { $0.kind == .pending && !held.contains($0.id) }.sorted { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
             let past = m.items.filter { $0.kind == .past }
-            if !now.isEmpty { Section("Now") { ForEach(now) { row($0).tag(Screen.meeting($0.id)) } } }
+            if !now.isEmpty { Section("Now") { ForEach(now) { row($0).tag(Screen.meeting($0.id)).chosenRow(m.screen == .meeting($0.id)) } } }
             // an empty section is not shown: Home says what to do when there is nothing yet
             if !up.isEmpty { Section("Upcoming") {
-                ForEach(up) { it in row(it).tag(Screen.setup(it.id)).cov("sidebar.upcoming_row")
+                ForEach(up) { it in row(it).tag(Screen.setup(it.id)).chosenRow(m.screen == .setup(it.id)).cov("sidebar.upcoming_row")
                     .contextMenu {
                         Button("Start Now") { m.screen = .setup(it.id); Task { await m.startNow(m.setupModel(it.id)) } }
                         Button("Move to Trash") { m.alertText = m.deleteMeeting(it.id) }
@@ -176,7 +199,7 @@ struct SidebarView: View {
             // a meeting whose time passed with no call is not "upcoming" any more
             if !notHeld.isEmpty {
                 Section("Not held") {
-                    ForEach(notHeld) { it in row(it).tag(Screen.setup(it.id)).cov("sidebar.not_held_row")
+                    ForEach(notHeld) { it in row(it).tag(Screen.setup(it.id)).chosenRow(m.screen == .setup(it.id)).cov("sidebar.not_held_row")
                         .contextMenu {
                             Button("Start Now") { m.screen = .setup(it.id); Task { await m.startNow(m.setupModel(it.id)) } }
                             Button("Move to Trash") { m.alertText = m.deleteMeeting(it.id) }
@@ -188,7 +211,7 @@ struct SidebarView: View {
             // ask something of the person; the rest are one click away and findable by asking on Home
             let open = past.filter(\.needsYou), rest = past.count - open.count
             if !past.isEmpty { Section("Past") {
-                ForEach(showAllPast ? Array(past.prefix(200)) : open) { it in row(it).tag(Screen.meeting(it.id)).cov("sidebar.past_row")
+                ForEach(showAllPast ? Array(past.prefix(200)) : open) { it in row(it).tag(Screen.meeting(it.id)).chosenRow(m.screen == .meeting(it.id)).cov("sidebar.past_row")
                     .contextMenu { Button("Move to Trash") { m.alertText = m.deleteMeeting(it.id) } } }
                 if rest > 0 {
                     Button(showAllPast ? "Show Only Calls That Need You" : "\(rest) earlier call\(rest == 1 ? "" : "s"), all done") { showAllPast.toggle() }
@@ -198,15 +221,15 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .toolbar {
-            ToolbarItem { Button { SettingsWindow.shared.show(.general) } label: { Image(systemName: "gearshape") }.help("Settings and keys (⌘,)") }
-            ToolbarItem { Button { m.newMeeting() } label: { Image(systemName: "square.and.pencil") }.help("New Meeting (⌘N)").cov("sidebar.new") }
+            ToolbarItem { Button { SettingsWindow.shared.show() } label: { Image(systemName: "gearshape") }.buttonStyle(.automatic).help("Settings and keys (⌘,)") }.flat()
+            ToolbarItem { Button { m.newMeeting() } label: { Image(systemName: "square.and.pencil") }.buttonStyle(.automatic).help("New Meeting (⌘N)").cov("sidebar.new") }.flat()
         }
     }
     func row(_ it: MeetingItem) -> some View {
         HStack(spacing: 10) {
             Circle().fill(color(it.dot)).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 1) {
-                Text(it.title).lineLimit(1)
+                Text(it.title).fontWeight(Look.isMimeet ? .semibold : nil).lineLimit(1)
                 HStack(spacing: 4) {
                     ItemSub(it: it).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 2)
@@ -217,7 +240,7 @@ struct SidebarView: View {
             }
         }.padding(.vertical, 2)
     }
-    func color(_ d: Dot) -> Color { switch d { case .ready: .green; case .draft: .orange; case .live: .red; case .past: Color(nsColor: .tertiaryLabelColor) } }
+    func color(_ d: Dot) -> Color { switch d { case .ready: .green; case .draft: .orange; case .live: Look.recording; case .past: Look.isMimeet ? Look.them : Color(nsColor: .tertiaryLabelColor) } }
 }
 
 // ---- 1 · Home ----
@@ -237,27 +260,29 @@ struct HomeView: View {
                 }
                 if !m.keyLines.isEmpty { keysBanner }
                 if m.voiceReady && !TranslationTip.seen { TranslationTip() }
+                else if m.voiceReady && m.liveDir == nil && SpeakAsTip.due { SpeakAsTipView() }
+                UpdateNotice(inCall: m.liveDir != nil)
                 // One hierarchy. Ask your meetings first, one way to start a
                 // call and one to plan one, then what is coming and what just happened
                 VStack(alignment: .leading, spacing: 4) {
                     Text(Fmt.longDay(m.now)).font(.callout).foregroundStyle(.secondary)
-                    Text(greeting).font(.system(size: 28, weight: .bold))
+                    Look.heading(greeting, 26, classic: .system(size: 28, weight: .bold))
                 }
                 if let live = currentMeeting { currentCallReturn(live) }
                 LibraryAskBox()
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .center, spacing: 10) {
                         Button { Task { await m.startBlank() } } label: { Label("Start Now", systemImage: "record.circle") }
-                            .buttonStyle(.borderedProminent).controlSize(.large).frame(height: 32)
+                            .mainButton().controlSize(.large).frame(height: 32)
                             .help("Start a meeting now: records your microphone and this Mac's sound, in any call app").cov("home.start_blank")
                         sayBox
                     }
                     Label(m.recording.sub.isEmpty ? m.recording.text : "\(m.recording.text): \(m.recording.sub.prefix(1).lowercased() + m.recording.sub.dropFirst())", systemImage: "circle.fill")
-                        .labelStyle(StatusDotLabel(color: m.recording.on ? .red : Color(nsColor: .tertiaryLabelColor))).font(.subheadline).foregroundStyle(.secondary).cov("home.recording_line")
+                        .labelStyle(StatusDotLabel(color: m.recording.on ? Look.recording : Color(nsColor: .tertiaryLabelColor))).font(.subheadline).foregroundStyle(.secondary).cov("home.recording_line")
                     if !m.sayNote.isEmpty { Text(m.sayNote).font(.callout).foregroundStyle(.secondary).cov("home.say_note") }
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Upcoming").font(.headline)
+                    Look.heading("Upcoming", 17, classic: .headline)
                     ForEach(preparedSoon) { it in prepared(it) }
                     if preparedSoon.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
@@ -305,21 +330,21 @@ struct HomeView: View {
     @ViewBuilder var recentSection: some View {
         let past = Array(m.items.filter { $0.kind == .past }.prefix(5))
         VStack(alignment: .leading, spacing: 10) {
-            Text("Recent").font(.headline)
+            Look.heading("Recent", 17, classic: .headline)
             if past.isEmpty { EmptyState(text: "No calls yet. When a call starts in any app, Mimeet asks to record it.").surface(12).cov("home.recent_empty") }
             else {
                 VStack(spacing: 0) {
                     ForEach(Array(past.enumerated()), id: \.element.id) { n, it in
-                        if n > 0 { Divider().padding(.leading, 12) }
+                        if n > 0 { RowThread() }
                         Button { m.screen = .meeting(it.id) } label: {
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(it.title).foregroundStyle(.primary)
-                                    Text(lastLine(it.id)).font(.subheadline).foregroundStyle(.secondary)
+                                    Text(lastLine(it.id)).font(.subheadline).foregroundStyle(.secondary).cov("home.recent_line", text: lastLine(it.id))
                                 }
                                 Spacer()
-                                ItemSub(it: it).font(.subheadline).foregroundStyle(.tertiary).lineLimit(1)
-                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                ItemSub(it: it).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(1)
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Look.quiet)
                             }.padding(.horizontal, 12).padding(.vertical, 9).contentShape(Rectangle())
                         }.buttonStyle(.plain).cov("home.recent_row")
                     }
@@ -333,15 +358,15 @@ struct HomeView: View {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("Current call", systemImage: "waveform").font(.callout).foregroundStyle(.secondary)
-                    Text(live.title).font(.title3.weight(.semibold))
+                    Look.heading(live.title, 18, classic: .title3.weight(.semibold))
                     if !live.sub.isEmpty { ItemSub(it: live).font(.callout).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 8)
-                Button("Return to Call") { m.screen = .meeting(live.id) }.buttonStyle(.borderedProminent).cov("home.current_call")
+                Button("Return to Call") { m.screen = .meeting(live.id) }.mainButton().cov("home.current_call")
             }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
         }.surface(12)
     }
-    // one field instead of a form: who, when and what for, typed or dictated (the Mac's own dictation, in the languages set in macOS)
+    // one field instead of a form: who, when and what for, typed or dictated
     @FocusState private var sayFocused: Bool
     var sayBox: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -349,18 +374,17 @@ struct HomeView: View {
                 .lineLimit(1...4).textFieldStyle(.plain).focused($sayFocused).onSubmit { Task { await m.prepareFromSentence() } }.disabled(m.sayBusy)
                 .help("Example: Thursday 3 pm with Anna from the Fund about pricing, use the October report.")
                 .cov("home.say")
-            Button { sayFocused = true; DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { TestStandIns.dictate("home.say") } } label: { Image(systemName: "mic") }
-                .buttonStyle(.borderless).help("Dictate").cov("home.say_mic")
+            DictateButton(field: "home.say", text: $m.sayText) { sayFocused = true }.cov("home.say_mic")
             if m.sayBusy { ProgressView().controlSize(.small) }
             else {
                 Button { Task { await m.prepareFromSentence() } } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 20)) }
-                    .buttonStyle(.plain).foregroundStyle(m.sayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary.opacity(0.5) : Color.accentColor)
+                    .buttonStyle(.plain).foregroundStyle(m.sayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary.opacity(0.5) : Look.accent)
                     .disabled(m.sayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .help("Describe a meeting to prepare it (a question goes to Ask your meetings)").accessibilityLabel("Send")
                     .cov("home.send_sentence")
             }
         }
-        .padding(.horizontal, 12).frame(minHeight: 32).surface(12)
+        .padding(.horizontal, 12).frame(minHeight: 32).surface(12, typed: true)
     }
     /// Meetings prepared for the next week, nearest first: each one as what the copilot did, with one line to correct it.
     var preparedSoon: [MeetingItem] {
@@ -374,7 +398,7 @@ struct HomeView: View {
         let check = steps.first { $0.id == "check" }
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(it.title).font(.title2.weight(.semibold))
+                Look.heading(it.title, 19, classic: .title2.weight(.semibold))
                 Text("\(Fmt.dayTime(s.start)) · \(CallApp.by(s.app).label)\(CalendarPrep.shared.isFromCalendar(it.id) ? " · from your calendar" : "")").foregroundStyle(.secondary)
                 Spacer()
                 Button("Start Now") { m.screen = .setup(it.id); Task { await m.startNow(sm) } }.disabled(sm.running).help("Starts this meeting now: records your microphone and this Mac's sound. A call already running takes this meeting.").cov("home.prepared_start_now")
@@ -393,11 +417,11 @@ struct HomeView: View {
                     if c.detail.contains(where: { $0.hasPrefix("Recorder: recording is off") }) { Button("Turn On Recording") { m.turnOnRecordingFor(it.id) }.cov("home.turn_on_recording") }
                 }
             }
-            else if check?.state == .ok || check?.state == .warn { Label("Ready. It starts with the call, or press Start Now.", systemImage: "checkmark.circle").font(.callout).foregroundStyle(.green) }
-            TextField("Correct me: “it's Wednesday, not Thursday”, “also Mark from finance”, “use the budget sheet”", text: Binding(get: { m.corrections[it.id] ?? "" }, set: { m.corrections[it.id] = $0 }), axis: .vertical)
+            else if check?.state == .ok || check?.state == .warn { Label("Ready. It starts with the call, or click Start Now.", systemImage: "checkmark.circle").font(.callout).foregroundStyle(.green) }
+            TextField("To correct it: “it's Wednesday, not Thursday”, “also Mark from finance”, “use the budget sheet”", text: Binding(get: { m.corrections[it.id] ?? "" }, set: { m.corrections[it.id] = $0 }), axis: .vertical)
                 .lineLimit(1...3).textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, 7).background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8)).onSubmit { Task { await m.correct(it.id) } }.disabled(sm.running).cov("home.correct")
         }
-        .padding(16).background(TS.card, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08))).cov("home.prepared")
+        .padding(16).surface(12).cov("home.prepared")
     }
     /// The briefing: per person what the person owes them, what they owe the person, what is open, what the person knows about them; then
     /// what they will likely ask, with the person's answer. Only lines that have something; nothing for a first meeting but that fact.
@@ -430,7 +454,7 @@ struct HomeView: View {
         if !m.owed.isEmpty || !m.owedCleared.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Owed to You").font(.headline)
+                    Look.heading("Owed to You", 17, classic: .headline)
                     Spacer()
                     if m.owed.count > 1 { Button("Clear All") { m.markOwedDone(m.owed) }.controlSize(.small).cov("home.owed_clear_all") }
                 }
@@ -466,7 +490,10 @@ struct HomeView: View {
         m.items.filter { $0.kind == .pending && ($0.start ?? .distantPast) > m.now.addingTimeInterval(-1800) }.min { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
     }
     func lastLine(_ dir: String) -> String {
-        guard let aj = readJSON(dir + "/after.json") else { return exists(dir + "/after.md") ? "Notes ready" : "Notes are being written" }
+        guard let aj = readJSON(dir + "/after.json") else {
+            let now = Meetings.notesNow(dir, callId: readJSON(dir + "/call.json")?["call_id"] as? String ?? "").last ?? "no notes"
+            return now.prefix(1).uppercased() + now.dropFirst()
+        }
         let done = Meetings.ticks(dir); let names = Set(Config.names.map { $0.lowercased() } + ["you", "me"])
         let mine = (aj["actions"] as? [[String: Any]] ?? []).enumerated().filter { names.contains(($0.element["who"] as? String ?? "").lowercased()) && !done.contains($0.offset) }.count
         var notes = 0; if case .saved(let s) = PeopleNotes.state(dir) { notes = s.filter { !$0.undone }.count }
@@ -498,29 +525,46 @@ struct KeysNotice: View {
     }
 }
 
-/// Once the keys translation needs are in, Home says once that it can be turned on and what Speak as needs (otherwise
+/// A note on Home about translation, until the person answers it.
+struct HomeTip: View {
+    let title: String, text: String, id: String
+    let answered: () -> Void
+    @State private var gone = false
+    var body: some View {
+        if !gone {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "character.bubble").foregroundStyle(Look.isMimeet ? Look.accent : .blue).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).fontWeight(.medium)
+                    Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button("Not Now") { answer() }.cov("\(id).not_now")
+                Button("Open Translation") { answer(); SettingsWindow.shared.show(.voiceOut) }.mainButton().cov("\(id).open")
+            }.padding(12).background(Look.tip, in: RoundedRectangle(cornerRadius: 12)).cov(id)
+        }
+    }
+    private func answer() { answered(); gone = true }
+}
+/// After a call in which Listen as worked: the other direction, and the one thing it needs.
+struct SpeakAsTipView: View {
+    var body: some View {
+        HomeTip(title: "The other side can hear you in their language, too.",
+                text: "Turn on Speak as in a call. It needs a virtual microphone, which Settings › Translation sets up.",
+                id: "home.speak_as_tip", answered: SpeakAsTip.done)
+    }
+}
+/// Once the keys translation needs are in, Home says once how a call is translated and what Speak as needs (otherwise
 /// nobody finds it).
 struct TranslationTip: View {
     /// per app folder: a test stand's folder is new each run, the person's is one (a test never hides the tip from the person)
     static let key = "tip.translation.seen:" + Paths.mc
     static var seen: Bool { UserDefaults.standard.bool(forKey: key) }
-    @State private var gone = false
     var body: some View {
-        if !gone {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "character.bubble").foregroundStyle(.blue).padding(.top, 2)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Voice translation can be turned on.").fontWeight(.medium)
-                    Text("Listen as plays the other side in your language. Speak as lets them hear you in theirs; it also needs a virtual microphone, which Settings › Translation sets up.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                Button("Not Now") { dismiss() }.cov("home.translation_tip.not_now")
-                Button("Open Translation") { dismiss(); SettingsWindow.shared.show(.voiceOut) }.buttonStyle(.borderedProminent).cov("home.translation_tip.open")
-            }.padding(12).background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12)).cov("home.translation_tip")
-        }
+        HomeTip(title: "Voice translation is ready.",
+                text: "When the other side speaks another language, the call\u{2019}s window offers Listen as: you hear them in yours. Speak as lets them hear you in theirs; it also needs a virtual microphone, which Settings › Translation sets up.",
+                id: "home.translation_tip") { UserDefaults.standard.set(true, forKey: TranslationTip.key) }
     }
-    private func dismiss() { UserDefaults.standard.set(true, forKey: TranslationTip.key); gone = true }
 }
 
 // ---- 2 · New meeting ----
@@ -552,16 +596,16 @@ struct SetupView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             if live {
                 // a call is on and has no meeting: what the person is writing is for this call
-                Button { useForCall() } label: { Label("Use for This Call", systemImage: "record.circle") }.buttonStyle(.borderedProminent).disabled(model.running).cov("setup.use_for_call")
+                Button { useForCall() } label: { Label("Use for This Call", systemImage: "record.circle") }.mainButton().disabled(model.running).cov("setup.use_for_call")
             } else {
-                Button { useForCall() } label: { Label("Start Now", systemImage: "record.circle") }.labelStyle(.titleAndIcon).buttonStyle(.borderedProminent).disabled(model.running)
+                Button { useForCall() } label: { Label("Start Now", systemImage: "record.circle") }.labelStyle(.titleAndIcon).mainButton().disabled(model.running)
                     .help("Use this meeting for the call you are in or are joining now, in any app; this call is recorded").cov("setup.start_now")
             }
             Menu {
                 if model.dir == nil { Button("Discard") { AppModel.shared.discardDraft() }.disabled(model.running).help("Drop this form and open a blank one").cov("setup.discard") }
                 else { Button("Move to Trash") { if let d = model.dir { model.message = AppModel.shared.deleteMeeting(d) ?? "" } }.disabled(model.running).help("Delete this meeting; it can be put back from the Trash in Finder").cov("setup.delete") }
             } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).help("More")
-        }
+        }.flat()
     }
 
     // One line, not a checklist: what it is doing
@@ -596,7 +640,7 @@ struct SetupView: View {
                         TextField("Name", text: $p.name, prompt: Text("Name")).labelsHidden().textFieldStyle(.plain).fontWeight(.medium)
                         HStack(spacing: 12) {
                             TextField("Role", text: $p.role, prompt: Text("Role")).labelsHidden().textFieldStyle(.plain)
-                            TextField("Organisation", text: $p.org, prompt: Text("Organisation")).labelsHidden().textFieldStyle(.plain)
+                            TextField("Organization", text: $p.org, prompt: Text("Organization")).labelsHidden().textFieldStyle(.plain)
                         }.font(.subheadline).foregroundStyle(.secondary)
                     }
                     Button { model.s.people.removeAll { $0.id == p.id } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }.buttonStyle(.borderless).help("Remove")
@@ -613,7 +657,7 @@ struct SetupView: View {
     @ViewBuilder var materials: some View {
         ForEach(model.s.materials, id: \.self) { p in
             HStack(spacing: 10) {
-                Image(systemName: isDir(p) ? "folder.fill" : "doc.text.fill").foregroundStyle(Color.accentColor)
+                Image(systemName: isDir(p) ? "folder.fill" : "doc.text.fill").foregroundStyle(Look.accent)
                 VStack(alignment: .leading, spacing: 1) {
                     Text((p as NSString).lastPathComponent)
                     Text(MW.tilde((p as NSString).deletingLastPathComponent)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -630,7 +674,7 @@ struct SetupView: View {
             Button("Choose Files…") { choose() }
         }
         .padding(.vertical, 6)
-        .background(dropping ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(dropping ? Look.accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
         .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
             for pr in providers { _ = pr.loadObject(ofClass: URL.self) { url, _ in if let u = url { DispatchQueue.main.async { MainActor.assumeIsolated { add(u.path) } } } } }
             return true
@@ -642,7 +686,6 @@ struct SetupView: View {
     func choose() {
         if let picked = TestStandIns.pickedFiles() { for u in picked { add(u.path) }; return }
         let o = NSOpenPanel(); o.canChooseFiles = true; o.canChooseDirectories = true; o.allowsMultipleSelection = true; o.prompt = "Add"
-        WindowCapturePrivacy.configure(o)
         if o.runModal() == .OK { for u in o.urls { add(u.path) } }
     }
 }
@@ -674,8 +717,8 @@ struct LiveView: View {
     @State private var cache = CallFileCache()
     /// the call's clock: once a second
     @State private var clock = Date()
-    /// The call's pane is narrow (the window near its smallest size): the translation menus drop their words, so Stop Recording stays
-    /// in the toolbar instead of falling into its overflow.
+    /// The call's pane is narrow (the window near its smallest size): the translation menus take their names above them, so Stop
+    /// Recording stays in the toolbar instead of falling into its overflow.
     @State private var narrow = false
     var dir: String { live.callDir ?? "" }
     var cj: [String: Any] {
@@ -685,6 +728,12 @@ struct LiveView: View {
     var setup: Setup? {
         if cache.dir != dir || Date().timeIntervalSince(cache.setupAt) >= 1 { cache.setup = Meetings.loadSetup(dir); cache.setupAt = Date() }
         return cache.setup
+    }
+    @State private var toldCall = ""
+    /// The recording began without the "Record this call?" window, which has the same sentence, and nobody has told the others yet.
+    private func showsTellOthers(callID: String) -> Bool {
+        return m.captureState == "capturing" && TellOthers.enabled && toldCall != callID && !TellOthers.isDone(callID: callID)
+            && !live.transcript.contains { $0.channel == TLine.notice }
     }
     /// one timer for the window's life: a publisher made inside `body` was made again at every redraw
     private static let secondTick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -704,14 +753,24 @@ struct LiveView: View {
                     Spacer()
                 }.padding(.horizontal, 20).padding(.vertical, 8).background(Color.orange.opacity(0.1)).cov("live.not_recording")
             }
+            if let id = cj["call_id"] as? String, showsTellOthers(callID: id) {
+                HStack {
+                    Label("Tell the others: \u{201c}\(TellOthers.recording)\u{201d}", systemImage: "person.wave.2").textSelection(.enabled)
+                    CopySentence { TellOthers.recording }.cov("live.tell_others_copy")
+                    Spacer()
+                    Button("Done") { TellOthers.done(callID: id); toldCall = id }.controlSize(.small).cov("live.tell_others_done")
+                }.strip().cov("live.tell_others")
+            }
+            if let offer = live.offer { TranslationOfferBar(live: live, offer: offer) }
+            if live.room.on, !live.room.settled, let id = cj["call_id"] as? String { RoomQuestion(room: live.room, callID: id) { live.send($0) } }
             if let g = m.guess(forLive: dir) {
                 HStack {
                     Label("Is this “\(g.title)” (\(Fmt.dayTime(g.start ?? m.now)))?", systemImage: "questionmark.circle")
                     Spacer()
                     Button("Use It") { Task { await m.startNow(m.setupModel(g.id), record: false) } }.cov("live.use_guess")
-                }.padding(.horizontal, 20).padding(.vertical, 8).background(Color.accentColor.opacity(0.08)).cov("live.guess")
+                }.strip().cov("live.guess")
             }
-            Divider()
+            if !Look.isMimeet { Divider() }
             // the reply is what the person reads, the transcript is where the person checks a mishearing (a fixed-width answer
             // column leaves the reply tall and narrow at larger text): the answer column takes 58 % of the
             // width, never under 420 pt, the transcript keeps at least 300 pt
@@ -741,6 +800,7 @@ struct LiveView: View {
     @ToolbarContentBuilder var liveToolbar: some ToolbarContent {
         let recording = m.captureState == "capturing" || m.captureState == "rebuilding"
         let displayedCallID = cj["call_id"] as? String ?? ""
+        let stopping = !displayedCallID.isEmpty && m.stoppingCallID == displayedCallID
         let voiceShown = live.voiceOut.map { $0.state != "stopped" } ?? false
         ToolbarItemGroup(placement: .primaryAction) {
             // speak-as / listen-as: in the help column's header while it shows, here otherwise
@@ -748,21 +808,21 @@ struct LiveView: View {
             SpendLine(spend: live.spend)
             Button { m.setLiveRecording(!recording, expectedCallID: displayedCallID) } label: {
                 Label(recording ? "Pause Recording" : "Resume Recording", systemImage: recording ? "pause.fill" : "record.circle")
-            }.disabled(!m.captureFresh || displayedCallID.isEmpty).help(recording ? "Pause recording" : "Resume recording")
+            }.buttonStyle(.automatic).disabled(!m.captureFresh || displayedCallID.isEmpty).help(recording ? "Pause recording" : "Resume recording")
                 .cov(recording ? "live.pause_recording" : "live.resume_recording")
             Button(role: .destructive) { m.endCopilotSession(expectedCallID: displayedCallID) } label: {
-                Label { Text("Stop Recording") } icon: { Image(systemName: "stop.circle.fill").foregroundStyle(.red) }
-            }.labelStyle(.titleAndIcon).disabled(!m.captureFresh || displayedCallID.isEmpty)
+                Label { Text(stopping ? "Stopping…" : "Stop Recording") } icon: { Image(systemName: "stop.circle.fill").foregroundStyle(Look.recording) }
+            }.labelStyle(.titleAndIcon).stopButton().disabled(!m.captureFresh || displayedCallID.isEmpty || stopping)
                 .help("Stops recording and writes the notes. Your call keeps going.").cov("live.end_session")
             // the rest in one More menu, so the toolbar never truncates Stop Recording on a narrow window
             Menu {
                 Button("Copy Transcript") {
-                    let text = TranscriptCopy.text(live.transcript, start: isoDate(cj["started_at"] as? String), voice: { $0.voice.flatMap { live.meters.voices.label($0)?.name } })
+                    let text = TranscriptCopy.text(live.transcript, start: isoDate(cj["started_at"] as? String), room: live.room, voice: { $0.voice.flatMap { live.meters.voices.label($0)?.name } })
                     copyToClipboard(text)
                 }.disabled(live.transcript.isEmpty).cov("live.copy_transcript")
                 Button("Open Meeting Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: dir)) }
             } label: { Label("More", systemImage: "ellipsis.circle") }.menuIndicator(.hidden).help("More").cov("live.more")
-        }
+        }.flat()
     }
     /// What the toolbar has no room for, only when there is something: the speech route, the cost saving, a control's error.
     @ViewBuilder var statusStrip: some View {
@@ -782,16 +842,17 @@ struct LiveView: View {
     var recWord: String { switch m.captureState { case "off": "Recording stopped"; case "rebuilding": "Reconnecting audio"; default: "Recording" } }
     var transcript: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SpeakerRows(meters: live.meters, now: m.now, choices: (setup?.people ?? []).map(\.name).filter { !$0.isEmpty }, namesHeard: live.namesHeard, send: { live.send($0) }).padding(.top, 6).cov("live.speakers")
+            SpeakerRows(meters: live.meters, now: m.now, choices: (setup?.people ?? []).map(\.name).filter { !$0.isEmpty }, namesHeard: live.namesHeard,
+                        room: live.room, callID: cj["call_id"] as? String ?? "", send: { live.send($0) }).padding(.top, 6).cov("live.speakers")
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if live.transcript.isEmpty { EmptyState(text: "Nothing said yet. The transcript starts with the first words.").cov("live.transcript_empty") }
                         let start = isoDate(cj["started_at"] as? String)
-                        ForEach(live.transcript) { l in LiveTranscriptRow(line: l, start: start, voices: live.meters.voices, mark: live.voiceMarks[l.id], live: live).id(l.id).transition(.opacity.combined(with: .move(edge: .bottom))) }
+                        ForEach(live.transcript) { l in LiveTranscriptRow(line: l, start: start, voices: live.meters.voices, room: live.room, mark: live.voiceMarks[l.id], live: live).id(l.id).transition(.opacity.combined(with: .move(edge: .bottom))) }
                         // the words being said now, by side, in the order they began; a stale one (no word for 6 s) is not shown
                         ForEach(live.speaking.filter { m.now.timeIntervalSince($0.value.seen) < 6 }.sorted { $0.value.start < $1.value.start }, id: \.key) { ch, sp in
-                            SpeakingRow(channel: ch, text: sp.text).id("speaking-\(ch)").cov("live.speaking")
+                            SpeakingRow(who: ch != "mic" ? "Them" : live.room.on ? Room.someone : "You", text: sp.text).id("speaking-\(ch)").cov("live.speaking")
                         }
                     }.padding(.horizontal, 24).padding(.vertical, 12).animation(.easeOut(duration: 0.25), value: live.transcript.count)
                 }
@@ -878,12 +939,12 @@ struct LiveView: View {
                         .onChange(of: live.focusAsk) { askFocused = true }
                         .cov("live.ask_field")
                     Button(action: send) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 20)) }
-                        .buttonStyle(.plain).foregroundStyle(canAsk ? Color.accentColor : Color.secondary.opacity(0.5)).disabled(!canAsk)
+                        .buttonStyle(.plain).foregroundStyle(canAsk ? Look.accent : Color.secondary.opacity(0.5)).disabled(!canAsk)
                         .help("Ask (Return)").accessibilityLabel("Ask").cov("live.ask_send")
                 }
                 .padding(.leading, 12).padding(.trailing, 6).frame(minHeight: 32)
                 .surface(16, glass: true)
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(askFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.14), lineWidth: askFocused ? 2 : 1))   // glass alone is too faint on a light page
+                .overlay(RoundedRectangle(cornerRadius: 16, style: Look.isMimeet ? .circular : .continuous).strokeBorder(askFocused ? Look.accent.opacity(Look.isMimeet ? 0.22 : 0.6) : Look.isMimeet ? .clear : Color.primary.opacity(0.14), lineWidth: askFocused ? 2 : 1))   // glass alone is too faint on a light page
                 .contentShape(Rectangle()).onTapGesture { askFocused = true }
                 .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                     for pr in providers { _ = pr.loadObject(ofClass: URL.self) { url, _ in if let u = url { DispatchQueue.main.async { MainActor.assumeIsolated { live.send(["cmd": "add_material", "paths": [u.path]]) } } } } }
@@ -899,7 +960,7 @@ struct LiveView: View {
     private var quickAskMenu: some View {
         Button { quickAskOpen.toggle() } label: {
             HStack(spacing: 5) {
-                Image(systemName: "sparkles").foregroundStyle(Color.accentColor)
+                Image(systemName: "sparkles").foregroundStyle(Look.accent)
                 Text("Quick Ask")
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
             }.font(.callout.weight(.medium)).padding(.horizontal, 12).frame(height: 32).surface(16, glass: true).contentShape(Capsule())
@@ -943,7 +1004,6 @@ struct LiveView: View {
     func addFiles() {
         if let picked = TestStandIns.pickedFiles() { live.send(["cmd": "add_material", "paths": picked.map(\.path)]); return }
         let o = NSOpenPanel(); o.canChooseFiles = true; o.canChooseDirectories = false; o.allowsMultipleSelection = true; o.prompt = "Add"
-        WindowCapturePrivacy.configure(o)
         if o.runModal() == .OK, !o.urls.isEmpty { live.send(["cmd": "add_material", "paths": o.urls.map(\.path)]) }
     }
 }
@@ -952,20 +1012,24 @@ struct LiveView: View {
 struct LiveTranscriptRow: View {
     let line: TLine; let start: Date?
     @ObservedObject var voices: VoiceNames
+    /// a value of its own, so a name given to a voice redraws the lines already there
+    let room: Room
     let mark: VoiceMark?
     let live: LiveStream
+    /// A phrase the other side did not hear; the notice can always be said again, for someone who joins later.
+    private var again: VoiceUnsaid? { line.channel == TLine.notice ? VoiceUnsaid(notice: line) : mark?.unsaid }
     var body: some View {
-        TranscriptRow(line: line, start: start, voice: line.voice.flatMap { voices.label($0) }, mark: mark, reason: mark.map { live.voiceText($0.reason) } ?? "",
-                      playAgain: mark?.unsaid.map { unit in { live.replayVoice(unit) } })
+        TranscriptRow(line: line, start: start, voice: line.voice.flatMap { voices.label($0) }, room: room, mark: mark, reason: mark.map { live.voiceText($0.reason) } ?? "",
+                      playAgain: again.map { unit in { live.replayVoice(unit) } })
     }
 }
 
 /// The transcript as plain text for the clipboard: one line per final, "[mm:ss] Who: text", named as the window names them.
 enum TranscriptCopy {
-    static func text(_ lines: [TLine], start: Date?, voice: (TLine) -> String? = { _ in nil }) -> String {
-        lines.map { l in
+    static func text(_ lines: [TLine], start: Date?, room: Room = Room(), voice: (TLine) -> String? = { _ in nil }) -> String {
+        lines.flatMap { l in
             let at = start.map { "[\(Fmt.clock(max(0, Int(l.at.timeIntervalSince($0)))))] " } ?? ""
-            return "\(at)\(TranscriptRow.who(l, voice: voice(l))): \(l.text)"
+            return TranscriptRow.spoken(l, voice: voice(l).map { ($0, .primary) }, room: room).map { "\(at)\($0.who): \($0.text)" }
         }.joined(separator: "\n")
     }
 }
@@ -982,15 +1046,24 @@ struct CopyButton: View {
         }.controlSize(.small)
     }
 }
+/// The copy icon beside a sentence to say, so it is plain what it copies.
+struct CopySentence: View {
+    let text: () -> String
+    var body: some View {
+        CopyButton(label: "Copy for the Chat", text: text).labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+            .help("Copy this sentence to paste it into the call\u{2019}s chat")
+    }
+}
 
-/// The words being said now (grey, no time): "You" for the mic, "Them" for the other side, until the line itself comes.
+/// The words being said now (grey, no time): "You" for the mic ("Someone" when several people share it), "Them" for the other side,
+/// until the line itself comes.
 struct SpeakingRow: View {
-    let channel: String; let text: String
+    let who: String; let text: String
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(channel == "mic" ? "You" : "Them").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Text(who).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             Text(text).font(TS.transcript).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.accessibilityLabel("\(channel == "mic" ? "You" : "Them"), speaking: \(text)")
+        }.saidBy(Look.unsettled).accessibilityLabel("\(who), speaking: \(text)")
     }
 }
 
@@ -1002,29 +1075,40 @@ struct TranscriptRow: View {
         let generic = line.who.range(of: #"^(Speaker \d+|Remote|Unconfirmed speaker|Someone)$"#, options: .regularExpression) != nil
         return line.channel == "mic" ? "You" : voice ?? (generic ? "Them" : line.who)
     }
+    /// The line as it is read: one piece, or one per speaker when several people share the microphone.
+    static func spoken(_ line: TLine, voice: (name: String, color: Color)?, room: Room) -> [Spoken] {
+        // a line no voice print reached keeps a real name but not a generic one: "Speaker 1" from the speech service may be another
+        // person than the row "Speaker 1"
+        room.spoken(line) ?? [Spoken(who: who(line, voice: voice?.name), text: line.text, color: line.channel == "mic" ? Look.you : voice?.color ?? Look.them)]
+    }
     var voice: (name: String, color: Color)? = nil
+    var room = Room()
     /// the line's spoken translation was not heard whole, or may differ from what was said: the mark, why, and Play Again
     var mark: VoiceMark? = nil
     var reason = ""
     var playAgain: (() -> Void)? = nil
     static func routeMark(_ source: String) -> String? { source == "standby" ? "backup" : (source == "local" || source == "gap") ? "on this Mac" : nil }
     var body: some View {
-        // a line no voice print reached keeps a real name but not a generic one: "Speaker 1" from the speech service may be another
-        // person than the row "Speaker 1"
-        let who = TranscriptRow.who(line, voice: voice?.name)
+        let pieces = TranscriptRow.spoken(line, voice: voice, room: room)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in self.piece(piece, first: i == 0) }
+        }
+    }
+    /// The time and the marks belong to the whole line and stand with its first piece.
+    private func piece(_ piece: Spoken, first: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                Text(who).font(.subheadline.weight(.semibold)).foregroundStyle(line.channel == "mic" ? Color.accentColor : voice?.color ?? .primary)
-                if let start { Text(Fmt.clock(Int(line.at.timeIntervalSince(start)))).font(.caption.monospacedDigit()).foregroundStyle(.tertiary) }
+                Text(piece.who).font(.subheadline.weight(Look.isMimeet ? .bold : .semibold)).foregroundStyle(Look.isMimeet ? Look.ink : piece.color)
+                if first, let start { Text(Fmt.clock(Int(line.at.timeIntervalSince(start)))).font(.caption.monospacedDigit()).foregroundStyle(Look.quiet) }
                 // a line the main speech service did not write says so (a fallback nobody can see is a second bug)
-                if let mark = TranscriptRow.routeMark(line.source) { Text(mark).font(.caption2).foregroundStyle(.secondary).help("Written by \(mark == "backup" ? "the backup speech service" : "this Mac's own speech model"): the main speech service was not answering.").cov("live.route_mark") }
-                if let mark {
+                if first, let mark = TranscriptRow.routeMark(line.source) { Text(mark).font(.caption2).foregroundStyle(.secondary).help("Written by \(mark == "backup" ? "the backup speech service" : "this Mac's own speech model"): the main speech service was not answering.").cov("live.route_mark") }
+                if first, let mark {
                     Text(mark.label).font(.caption).foregroundStyle(TS.caution).help(reason).cov("live.voice_mark")
-                    if let playAgain { Button("Play Again", action: playAgain).buttonStyle(.link).font(.caption).help("Speaks the translation of this line again").cov("live.voice_play_again") }
                 }
+                if first, let playAgain { Button("Play Again", action: playAgain).buttonStyle(.link).font(.caption).help("Speaks the translation of this line again").cov("live.voice_play_again") }
             }
-            Text(line.text).font(TS.transcript).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        }
+            Text(piece.text).font(TS.transcript).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }.saidBy(piece.color)
     }
 }
 
@@ -1131,6 +1215,7 @@ struct DoneView: View {
     @ObservedObject var m = AppModel.shared
     @State private var ticks: Set<Int> = []
     @State private var remindersAdded: Set<Int> = []
+    @State private var reminderProblem: String? = nil
     @State private var keepResult = ""
     @State private var retryNote: String? = nil
     var cj: [String: Any] { readJSON(dir + "/call.json") ?? [:] }
@@ -1167,20 +1252,21 @@ struct DoneView: View {
                           terminalStatus: ["paused", "failed"].contains(afterState) ? afterState : nil, coverageID: "done.spend")
             }
             // the notes or the transcript, whole, as plain text for a doc, a chat or an email
-            if m.doneTab == 0 { CopyButton(label: "Copy Notes") { notesText }.disabled(notesText.isEmpty).cov("done.copy_notes") }
-            else { CopyButton(label: "Copy Transcript") { TranscriptCopy.text(Transcript.read(dir), start: started) }.cov("done.copy_transcript") }
+            if m.doneTab == 0 { CopyButton(label: "Copy Notes") { notesText }.buttonStyle(.automatic).disabled(notesText.isEmpty).cov("done.copy_notes") }
+            else { CopyButton(label: "Copy Transcript") { TranscriptCopy.text(Transcript.read(dir), start: started, room: Room.read(dir)) }.buttonStyle(.automatic).cov("done.copy_transcript") }
             Menu {
                 Button("Open Meeting Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: dir)) }
             } label: { Label("More", systemImage: "ellipsis.circle") }.menuIndicator(.hidden).help("More")
-        }
+        }.flat()
         ToolbarItem(placement: .principal) {
-            Picker("View", selection: $m.doneTab) { Text("Notes").tag(0); Text("Transcript").tag(1) }.pickerStyle(.segmented).labelsHidden().frame(width: 180)
-        }
+            if Look.isMimeet { SiteTabs(titles: ["Notes", "Transcript"], chosen: $m.doneTab) }
+            else { Picker("View", selection: $m.doneTab) { Text("Notes").tag(0); Text("Transcript").tag(1) }.pickerStyle(.segmented).labelsHidden().frame(width: 180) }
+        }.flat()
     }
     @ViewBuilder var notes: some View {
         if let aj {
             VStack(alignment: .leading, spacing: 20) {
-                if let o = aj["outcome"] as? String, !o.isEmpty { Text(o).font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true).cov("done.outcome") }
+                if let o = aj["outcome"] as? String, !o.isEmpty { Look.heading(o, 20, classic: .title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true).cov("done.outcome") }
                 // the follow-up is already written (in the notes call itself, no extra cost); the person sends it themselves
                 if let fu = aj["follow_up"] as? [String: Any], let body = fu["body"] as? String, !body.isEmpty {
                     let subject = fu["subject"] as? String ?? "", to = (fu["to"] as? [String] ?? []).joined(separator: ", ")
@@ -1191,7 +1277,7 @@ struct DoneView: View {
                             HStack {
                                 Button("Open in Mail") {
                                     var c = URLComponents(); c.scheme = "mailto"; c.path = ""; c.queryItems = [URLQueryItem(name: "subject", value: subject), URLQueryItem(name: "body", value: body)]
-                                    if let u = c.url { NSWorkspace.shared.open(u) } }.buttonStyle(.borderedProminent)
+                                    if let u = c.url { NSWorkspace.shared.open(u) } }.mainButton()
                                 Button("Copy") { copyToClipboard(body) }
                             }
                         }.cov("done.follow_up")
@@ -1205,20 +1291,23 @@ struct DoneView: View {
                     section("Who promised what") {
                         VStack(spacing: 0) {
                         ForEach(Array(acts.enumerated()), id: \.offset) { i, a in
-                            if i > 0 { Divider().padding(.leading, 12) }
+                            if i > 0 { RowThread() }
                             // the ticks live in after-state.json: the checkbox shows the file, so it is right after a restart or another writer
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Toggle(isOn: Binding(get: { ticks.contains(i) }, set: { on in Meetings.setTick(dir, i, on); ticks = Meetings.ticks(dir) })) {
                                 (Text(who(a["who"] as? String)).bold() + Text(" · \(a["what"] as? String ?? "")") + Text(dueText(a["when"] as? String)).foregroundColor(.secondary))
                                     .strikethrough(ticks.contains(i)).foregroundColor(ticks.contains(i) ? .secondary : .primary)
-                            }.toggleStyle(.checkbox)
+                            }.promiseBox(yours: who(a["who"] as? String) == "You")
                             Spacer(minLength: 8)
                             // the person's own promises go onto Reminders with one click at the row's end;
-                            // the date is read from the promise's words
+                            // the day comes from the notes
                             if who(a["who"] as? String) == "You" {
                                 if Reminders.added(dir, i) || remindersAdded.contains(i) { Image(systemName: "checklist.checked").foregroundStyle(.secondary).help("In Reminders").accessibilityLabel("In Reminders") }
                                 else {
-                                    Button { Task { if await Reminders.add(a["what"] as? String ?? "", when: a["when"] as? String, dir: dir, index: i) { remindersAdded.insert(i) } } } label: {
+                                    Button { Task {
+                                        reminderProblem = await Reminders.add(action: a, call: cj, dir: dir, index: i)
+                                        if reminderProblem == nil { remindersAdded.insert(i) }
+                                    } } label: {
                                         Image(systemName: "checklist").font(.system(size: 12)).frame(width: 26, height: 22)
                                             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
                                     }.buttonStyle(.plain).help("Add to Reminders").accessibilityLabel("Add to Reminders").cov("done.add_reminder")
@@ -1227,6 +1316,7 @@ struct DoneView: View {
                             }.padding(.horizontal, 12).padding(.vertical, 9)
                         }
                         }.surface(12)
+                        if let reminderProblem { Text(reminderProblem).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).cov("done.reminder_problem", text: reminderProblem) }
                     }
                 }
                 let loops = aj["open_loops"] as? [[String: Any]] ?? []
@@ -1238,7 +1328,7 @@ struct DoneView: View {
             let maxAttempts = (status["max_attempts"] as? NSNumber)?.intValue
             let nextRetry = (status["next_retry_at"] as? String).flatMap(isoDate)
             let lastError = status["last_error"] as? String
-            let keyNeeded = m.items.first(where: { $0.id == dir })?.sub.hasSuffix("an Anthropic key") == true
+            let keyNeeded = Meetings.notesNow(dir, callId: cj["call_id"] as? String ?? "").contains(Meetings.notesNeedKey)
                 || lastError?.localizedCaseInsensitiveContains("claude key") == true
             VStack(alignment: .leading, spacing: 8) {
                 if keyNeeded {
@@ -1246,13 +1336,10 @@ struct DoneView: View {
                         Label(state == "paused" || state == "failed" ? "The notes need an Anthropic key." : "The notes need an Anthropic key: they are written as soon as it is added.", systemImage: "key")
                         Button("Add Keys") { SettingsWindow.shared.show(.keys) }.cov("done.notes_need_key")
                     }
-                    if state == "waiting_retry", let attempts {
-                        Text("Attempt \(attempts)\(maxAttempts.map { " of \($0)" } ?? "")").font(.callout).foregroundStyle(.secondary)
-                    }
                 } else if state == "running" {
                     HStack { ProgressView().controlSize(.small); Text("The notes are being written…") }
                 } else if state == "waiting_retry" {
-                    Text("Notes retry queued").font(.callout.weight(.medium))
+                    Text("Notes will be tried again").font(.callout.weight(.medium))
                     if let attempts {
                         Text("Attempt \(attempts)\(maxAttempts.map { " of \($0)" } ?? "")").font(.callout).foregroundStyle(.secondary)
                     }
@@ -1282,7 +1369,7 @@ struct DoneView: View {
     func who(_ w: String?) -> String { let w = w ?? ""; return Config.names.contains { $0.lowercased() == w.lowercased() } ? "You" : w }
     func section<C: View>(_ t: String, copy: String? = nil, @ViewBuilder _ c: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack { Text(t).font(.system(size: 15, weight: .semibold)); if let copy, !copy.isEmpty { Spacer(); CopyButton(label: "Copy") { copy }.cov("done.copy_section") } }
+            HStack { Look.heading(t, 17, classic: .system(size: 15, weight: .semibold)); if let copy, !copy.isEmpty { Spacer(); CopyButton(label: "Copy") { copy }.cov("done.copy_section") } }
             c().font(TS.transcript)
         }
     }
@@ -1306,19 +1393,22 @@ struct DoneView: View {
             out.append("## Follow-up\n" + ((fu["subject"] as? String).map { $0.isEmpty ? "" : "Subject: \($0)\n\n" } ?? "") + body) }
         return out.joined(separator: "\n\n")
     }
+    /// The people the meeting was prepared with, offered as names for its voices.
+    var roomNames: [String] { (Meetings.loadSetup(dir)?.people ?? []).map(\.name).filter { !$0.isEmpty } }
     var transcriptTab: some View {
-        let lines = Transcript.read(dir), start = isoDate(cj["started_at"] as? String)
+        let lines = Transcript.read(dir), start = isoDate(cj["started_at"] as? String), room = Room.read(dir)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
+                if room.on, let id = cj["call_id"] as? String { RoomPeople(room: room, callID: id, names: roomNames) { m.live.send($0) } }
                 if lines.isEmpty { Text("No transcript in this call's folder.").foregroundStyle(.secondary) }
-                ForEach(lines) { TranscriptRow(line: $0, start: start) }
+                ForEach(lines) { TranscriptRow(line: $0, start: start, room: room) }
             }.padding(24).frame(maxWidth: 760, alignment: .leading)
         }.frame(maxWidth: .infinity)
     }
     @ViewBuilder var peopleAside: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("People notes").font(.system(size: 15, weight: .semibold))
+                Look.heading("People notes", 17, classic: .system(size: 15, weight: .semibold))
                 Text("Saved for your next meeting with them. Undo any you don't want kept.").font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             switch PeopleNotes.state(dir) {
@@ -1372,7 +1462,7 @@ struct SpendLine: View {
         if l.contains("opus") { return "Opus" + v }; if l.contains("sonnet") { return "Sonnet" + v }; if l.contains("haiku") { return "Haiku" + v }; if l.contains("fable") { return "Fable" + v }
         return id
     }
-    static func vendor(_ v: String) -> String { ["elevenlabs": "ElevenLabs", "deepgram": "Deepgram", "soniox": "Soniox"][v] ?? v.capitalized }
+    static func vendor(_ v: String) -> String { ["elevenlabs": "ElevenLabs", "deepgram": "Deepgram", "soniox": "Soniox", "anthropic": "Anthropic"][v] ?? v.capitalized }
     static func tokens(_ n: Double) -> String { n >= 1_000_000 ? String(format: "%.1fM", n / 1_000_000) : n >= 1000 ? String(format: "%.0fk", n / 1000) : String(format: "%.0f", n) }
     var breakdownStale: Bool {
         guard let totalOverride, spend != nil else { return false }
@@ -1381,7 +1471,7 @@ struct SpendLine: View {
     var unsure: Bool { num("estimated_usd") > 0 || num("lost") > 0 || num("unpriced") > 0 || breakdownStale }
     var body: some View {
         let total = totalOverride ?? (spend == nil ? nil : num("total_usd"))
-        let status = pendingStatus.map { $0 == "waiting_retry" ? "Notes retry queued" : "Notes processing" }
+        let status = pendingStatus.map { $0 == "waiting_retry" ? "Notes will be tried again" : "Notes processing" }
             ?? terminalStatus.map { $0 == "paused" ? "Notes paused" : "Notes failed" }
         Button { open.toggle() } label: {
             HStack(spacing: 4) {
@@ -1408,6 +1498,7 @@ struct SpendLine: View {
         let models = (spend?["models"] as? [[String: Any]]) ?? [], speech = (spend?["speech"] as? [[String: Any]]) ?? []
         let web = Int(num("web_searches")), lost = Int(num("lost")), unpriced = Int(num("unpriced")), est = num("estimated_usd")
         let total = totalOverride ?? num("total_usd")
+        let translation = Spend.translation(spend), hearing = Spend.hearing(spend), translationUSD = translation.reduce(0) { $0 + $1.usd }
         let pending = pendingStatus != nil
         let incomplete = pending || terminalStatus != nil
         return VStack(alignment: .leading, spacing: 10) {
@@ -1435,10 +1526,15 @@ struct SpendLine: View {
                         num("usd", m)).padding(.leading, 10)
                 }
                 if web > 0 { Text("Includes \(web) web search\(web == 1 ? "" : "es").").font(.subheadline).foregroundStyle(.secondary).padding(.leading, 10) }
-                row("Speech to text", "", num("speech_usd"), bold: true)
-                if speech.isEmpty { Text("No speech service in the saved breakdown.").font(.subheadline).foregroundStyle(.secondary) }
+                row("Speech to text", "", max(0, num("speech_usd") - translationUSD), bold: true)
+                if speech.isEmpty && hearing.isEmpty { Text("No speech service in the saved breakdown.").font(.subheadline).foregroundStyle(.secondary) }
                 ForEach(Array(speech.enumerated()), id: \.offset) { _, x in
                     row(SpendLine.vendor(x["vendor"] as? String ?? "?"), String(format: "%.1f min connected", num("seconds", x) / 60), num("usd", x)).padding(.leading, 10)
+                }
+                ForEach(Array(hearing.enumerated()), id: \.offset) { _, x in row(SpendLine.vendor(x.service), "", x.usd).padding(.leading, 10) }
+                if !translation.isEmpty {
+                    row("Voice translation", "", translationUSD, bold: true)
+                    ForEach(Array(translation.enumerated()), id: \.offset) { _, x in row(x.name, SpendLine.vendor(x.service), x.usd).padding(.leading, 10) }
                 }
             if unsure {
                 Divider()
@@ -1512,7 +1608,7 @@ struct SpeechRouteBadge: View {
 }
 
 /// The notes job's last error in the person's words (what happened and what to do next, no codes). The engine writes
-/// "<class>: <service message>" (after.ts runJob) or "parse_failed" / "schema_invalid" / "no Claude key".
+/// "<class>: <service message>" (after.ts runJob) or "parse_failed" / "schema_invalid" / "truncated" / "no Claude key".
 enum NotesError {
     static func isKey(_ e: String?) -> Bool { guard let e else { return false }; return ["balance", "spend_cap", "self_limit", "config_error"].contains { e.hasPrefix($0) } }
     static func words(_ e: String) -> String {
@@ -1521,7 +1617,7 @@ enum NotesError {
         }
         if e.hasPrefix("config_error") { return "Anthropic refused the request: check the Anthropic key in Settings \u{203A} Keys. A new key writes them by itself." }
         if e.localizedCaseInsensitiveContains("claude key") { return "They are written once an Anthropic key is added." }
-        if e.hasPrefix("parse_failed") || e.hasPrefix("schema_invalid") { return "The answer came back incomplete. Click Try Again." }
+        if ["parse_failed", "schema_invalid", "truncated"].contains(where: e.hasPrefix) { return "The answer came back incomplete. Click Try Again." }
         return "Anthropic could not be reached or was busy. Click Try Again."
     }
     /// Try Again: the failed notes go back to the queue (copilot after retry); the engine writes them within a minute.

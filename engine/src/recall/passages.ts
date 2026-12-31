@@ -8,7 +8,8 @@ import path from 'node:path';
 import { meetingTitle } from '../stores/meeting-title.ts';
 import type { PassageKind } from '../answer/seam.ts';
 import { fullTextsOf } from '../stores/materials.ts';
-import { localDay } from '../text/local-day.ts';
+import { readRoom, roomParts, spokenLine } from '../people/room.ts';
+import { localDay, localTime } from '../text/local-day.ts';
 
 export type RawPassage = { kind: PassageKind; who: string; text: string; file: string; locator: string;
   /** a file chunk's vector as its meeting's index stored it (the same on-device embedder), else null */
@@ -20,7 +21,7 @@ const WINDOW_WORDS = 50, WINDOW_LINES = 4, MIN_WORDS = 4;
 /** A brief is split into pieces of about this many words. */
 const BRIEF_WORDS = 120;
 /** The source files whose size and time make a meeting's fingerprint (an index in WAL mode keeps recent writes in -wal). */
-const SOURCES = ['call.json', 'setup.json', 'after.json', 'brief.md', 'voices.json', 'live/transcript.jsonl', 'live/summaries.jsonl', 'live/events.jsonl', 'index.sqlite', 'index.sqlite-wal'];
+const SOURCES = ['call.json', 'setup.json', 'after.json', 'brief.md', 'voices.json', 'room.json', 'live/transcript.jsonl', 'live/summaries.jsonl', 'live/events.jsonl', 'index.sqlite', 'index.sqlite-wal'];
 
 const rd = (f: string) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const jl = (f: string): Record<string, unknown>[] => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }); } catch { return []; } };
@@ -56,9 +57,10 @@ export function passageHash(p: Pick<RawPassage, 'kind' | 'who' | 'text' | 'file'
   return crypto.createHash('sha1').update(`${p.kind}\n${p.who}\n${p.file}\n${p.locator}\n${p.text}`).digest('hex');
 }
 
-/** A speech service's label for a voice not yet named (speaker_0, p2, voice1, Remote): never shown to the person. */
-const RAW_VOICE = /^(speaker_\d+|p\d+|voice\d+|[Rr]emote|el-\d+\|.*)$/;
-const transcriptRows = (dir: string) => jl(path.join(dir, 'live', 'transcript.jsonl'));
+/** A speech service's label for a voice not yet named (speaker_0, p2, voice1, Remote), never shown to the person. "Speaker 2", with a
+ *  space, is the window's own name for a row. */
+const RAW_VOICE = /^(speaker_?\d+|[ps]?\d+|voice\d+|remote|unconfirmed speaker|someone|el-\d+\|.*)$/i;
+export const transcriptRows = (dir: string) => jl(path.join(dir, 'live', 'transcript.jsonl'));
 /** The names the call learned for the other side's lines, by line id. A line's voice is the speech service's label: on the line
  *  itself, or on a later metadata row of that line when the service names voices after the words. The call's events tie that label
  *  in its session to a person of the call (speaker_map) and a person to a name (identity, the window's own source). The line an
@@ -79,10 +81,23 @@ export function learnedNames(dir: string, rows = transcriptRows(dir)): Map<strin
   }
   return out;
 }
+/** The name of each line of the other side in a call whose engine stopped before its end: from the voices it had saved by then
+ *  (voices.json) and the voice each line was given. In the order the end of a call uses: the name the person or the call gave the
+ *  voice, the name learned for the service's label, the voice's number. */
+export function namesByVoice(dir: string, rows = transcriptRows(dir)): Map<string, string> {
+  const out = learnedNames(dir, rows), voices = rd(path.join(dir, 'voices.json'))?.persons as { voice: number; joined?: number[]; given?: string | null; name?: string | null }[] | undefined;
+  const byNumber = new Map((Array.isArray(voices) ? voices : []).flatMap((v) => [v.voice, ...(v.joined ?? [])].map((n) => [n, v] as const)));
+  for (const l of rows) {
+    if (l.kind !== 'voice' || typeof l.seg_id !== 'string') continue;
+    const v = byNumber.get(Number(l.voice)), name = v?.given ?? out.get(l.seg_id) ?? v?.name;
+    if (name) out.set(l.seg_id, name);
+  }
+  return out;
+}
 /** Who said a line, as the meeting window shows it: the name its row had when the call ended (voices.json), the name the call
  *  learned for that voice, else "Them", never a speech service's label. */
-function lineNames(dir: string, rows: Record<string, unknown>[]): (l: Record<string, unknown>) => string {
-  const shown = (rd(path.join(dir, 'voices.json'))?.lines ?? {}) as Record<string, unknown>, learned = learnedNames(dir, rows);
+export function lineNames(dir: string, rows: Record<string, unknown>[]): (l: Record<string, unknown>) => string {
+  const shown = (rd(path.join(dir, 'voices.json'))?.lines ?? {}) as Record<string, unknown>, learned = namesByVoice(dir, rows);
   return (l) => {
     const who = String(l.who ?? ''), id = String(l.seg_id ?? '');
     if (l.channel === 'mic') return who;
@@ -91,9 +106,20 @@ function lineNames(dir: string, rows: Record<string, unknown>[]): (l: Record<str
   };
 }
 
+/** The used lines of a call in order, each under the name it has: a line of a microphone that several people share is one entry per
+ *  change of speaker (people/room.ts). */
+export function spokenLines(dir: string, rows: Record<string, unknown>[]): { line: Record<string, unknown>; who: string; text: string }[] {
+  const named = lineNames(dir, rows), room = readRoom(dir), parts = room?.on ? roomParts(rows) : null;
+  return rows.filter((l) => l.kind === 'final' && l.used !== false && typeof l.text === 'string' && l.text.trim()).flatMap((line) => {
+    const text = String(line.text).trim(), who = named(line);
+    if (!room || !parts || line.channel !== 'mic') return [{ line, who, text }];
+    return spokenLine(room, parts.get(String(line.seg_id ?? '')), text, who).map((part) => ({ line, ...part }));
+  });
+}
+
 function said(dir: string): RawPassage[] {
   const out: RawPassage[] = []; let buf: { who: string; text: string }[] = [];
-  const rows = transcriptRows(dir), named = lineNames(dir, rows);
+  const rows = transcriptRows(dir);
   const flush = () => {
     if (!buf.length) return;
     const who = [...new Set(buf.map((l) => l.who).filter(Boolean))];
@@ -101,9 +127,8 @@ function said(dir: string): RawPassage[] {
     if (words(text) >= MIN_WORDS) out.push({ kind: 'said', who: who.join(', '), text, file: '', locator: '', vec: null });
     buf = [];
   };
-  for (const l of rows) {
-    if (l.kind !== 'final' || l.used === false || typeof l.text !== 'string' || !l.text.trim()) continue;
-    const line = { who: named(l), text: l.text.trim() };
+  for (const { who, text } of spokenLines(dir, rows)) {
+    const line = { who, text };
     if (buf.length && (buf.length >= WINDOW_LINES || words(buf.map((b) => b.text).join(' ')) + words(line.text) > WINDOW_WORDS)) flush();
     buf.push(line);
   }
@@ -163,9 +188,8 @@ export function meetingText(dir: string): string {
   for (const d of aj?.decisions ?? []) if (d) out.push(`DECISION: ${String(d)}`);
   for (const a of aj?.actions ?? []) if (a?.what) out.push(`PROMISE: ${String(a.who ?? '')}: ${String(a.what)}${a.when ? ` (by ${String(a.when)})` : ''}`);
   for (const o of aj?.open_loops ?? []) if (o?.text) out.push(`OPEN: ${String(o.text)}`);
-  const rows = transcriptRows(dir), named = lineNames(dir, rows);
-  const said = rows.filter((l) => l.kind === 'final' && l.used !== false && typeof l.text === 'string' && l.text.trim());
-  if (said.length) out.push('WHAT WAS SAID (word for word):', ...said.map((l) => `${typeof l.t_ms === 'number' ? new Date(l.t_ms).toISOString().slice(11, 19) + ' ' : ''}${named(l) || 'Speaker'}: ${String(l.text).trim()}`));
+  const said = spokenLines(dir, transcriptRows(dir));
+  if (said.length) out.push('WHAT WAS SAID (word for word):', ...said.map(({ line, who, text }) => `${typeof line.t_ms === 'number' ? localTime(line.t_ms) + ' ' : ''}${who || 'Speaker'}: ${text}`));
   const b = brief(dir).map((x) => x.text).join(' '); if (b) out.push(`BRIEF: ${b}`);
   const f = path.join(dir, 'index.sqlite');
   if (fs.existsSync(f)) {

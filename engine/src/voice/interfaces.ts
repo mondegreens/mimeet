@@ -383,6 +383,9 @@ export type WorkerToCapture =
   | { type: 'parent_end'; parent_key: ParentKey; final_frame_count: number; generation: 'complete' | 'failed'; reason?: string }
   | { type: 'cancel_status'; request_id: string; parent_key: ParentKey; reason: string }
   | { type: 'cancel_lane'; lane: VoiceLane; target_generation: number; reason: string; cancelled_parents: ParentKey[] }
+  /** the lane's voice stops at the next gap between words and goes on by itself after `hold_ms`, or later when it is held again; 0 lets it go on at once */
+  | { type: 'hold_voice'; lane: VoiceLane; hold_ms: number }
+  | { type: 'lower_voice'; lane: VoiceLane; lower_ms: number }
   | { type: 'lane_status' } & LaneStatusPayload
   | { type: 'lane_fault'; lane: VoiceLane; reason: string; unit_ids?: string[]; interval?: SampleRange }
   | { type: 'pcm_checkpoint_ack'; parent_key: ParentKey; durable_through: number }
@@ -396,7 +399,8 @@ export type WorkerToCapture =
 // ------------------------------------------------------------------------------------------------------ main engine ↔ voice worker
 
 export type GlossaryEntry = { term: string; script?: string; note?: string };
-/** `goal`: the prepared meeting's goal, given to Soniox as general context (empty or absent when the meeting has none). */
+/** `meeting_terms`: words of the meeting's title, for the recognizers only: the translator translates them like any other.
+ *  `goal`: the prepared meeting's goal, given to Soniox as general context (empty or absent when the meeting has none). */
 export type SourceContext = { participants: string[]; meeting_terms: string[]; goal?: string };
 export type ProviderName = 'elevenlabs' | 'soniox' | 'deepgram' | 'anthropic';
 export type UsageRecord = {
@@ -423,7 +427,7 @@ export type SourceEventPayload =
   | { kind: 'usage'; source_event_id: string; usage: UsageRecord };
 export type VoiceEventPayload =
   | { type: 'partial'; source_kind: SourceKind; text: string; language: string | null }
-  | { type: 'translation_done' | 'translation_unresolved' | 'synthesis_started' | 'first_pcm' | 'parent_complete' | 'unit_timing' | 'replayed'
+  | { type: 'translation_done' | 'translation_unresolved' | 'synthesis_started' | 'first_pcm' | 'parent_complete' | 'unit_timing' | 'replayed' | 'notice'
       | 'playback_fenced' | 'lane_backlog' | 'recovery_uncertain' | 'source_health'; [field: string]: unknown };
 export type MainToWorker =
   | { type: 'main_hello'; request_id: string; consumer: 'main'; after_cursor: number }
@@ -504,7 +508,8 @@ export type DispositionState = 'said' | 'unsaid' | 'partial' | 'uncertain' | 'ca
 
 // ------------------------------------------------------------------------------------------------- capture ↔ attach child ↔ window
 
-export type VoiceControlCommand = 'voice_status' | 'voice_speak' | 'voice_listen' | 'voice_own' | 'voice_off' | 'voice_ptt' | 'voice_replay' | 'recording_stop';
+export type VoiceControlCommand = 'voice_status' | 'voice_speak' | 'voice_listen' | 'voice_own' | 'voice_off' | 'voice_ptt' | 'voice_live_volume'
+  | 'voice_replay' | 'recording_stop';
 export type VoiceControlCmd = { v: 1; type: 'cmd'; id: string; cmd: VoiceControlCommand; args: Record<string, unknown>;
   expected_call_id: string | null; expected_capture_instance: string | null; control_seq: number };
 export type VoiceControlAck = { v: 1; type: 'ack'; id: string; ok: boolean; err: string | null; state_revision: number };
@@ -579,13 +584,17 @@ export const REASONS = [
   'device_lost', 'route_changed', 'vpio_failed', 'bridge_underflow', 'bridge_overflow', 'uplink_unavailable', 'headphones_needed', 'call_app_unknown',
   'tap_failed', 'unmute_failed',
   'receipt_outbox_full', 'effect_underrun',
-  'prepare_superseded', 'prepare_timeout', 'target_unsupported', 'control_expired', 'capture_unavailable', 'replay_unavailable',
+  'already_in_target', 'prepare_superseded', 'prepare_timeout', 'target_unsupported', 'control_expired', 'capture_unavailable', 'replay_unavailable',
   'config_value_invalid',
 ] as const;
 export type Reason = typeof REASONS[number];
 /** Reasons that carry a vendor or local detail after a colon. */
 export const recognizerRefused = (vendorErrorType: string): string => `recognizer_refused:${vendorErrorType}`;
 export const synthesisRefused = (code: string): string => `synthesis_refused:${code}`;
+const ERROR_CODE = /^[a-z][a-z0-9_]{1,63}$/;
+/** The name of a voice-service error: a numeric `code` is only the socket's close number, and the kind of error is then in `error`. */
+export const vendorErrorCode = (...candidates: unknown[]): string | null =>
+  candidates.find((c): c is string => typeof c === 'string' && ERROR_CODE.test(c)) ?? null;
 export const returnEchoBypassed = (why: string): string => `return_echo_bypassed:${why}`;
 
 // -------------------------------------------------------------------------------------------------------- configuration and bounds
@@ -604,7 +613,10 @@ export type VoiceTunables = {
   voice: { prebuffer_ms: number; flush_deadline_ms: number; context_keepalive_ms: number; contexts_per_lane: number;
     contexts_per_connection: number;
     /** parents of a lane not yet settled: below capture's sixteen queue slots, two of which may still be emptying */
-    unplayed_parents_per_lane: number; translator_job_scalars: number; translator_jobs_per_lane: number; translator_retries: number;
+    unplayed_parents_per_lane: number; translator_job_scalars: number;
+    /** characters of the talk before a phrase, source and translation together, that the translator is told */
+    translator_memory_scalars: number;
+    translator_jobs_per_lane: number; translator_retries: number;
     translator_timeout_ms: number;
     /** a translation with no first word, and a voice with no sound after its text was flushed, have stalled after this long */
     translator_first_token_ms: number;
@@ -612,7 +624,13 @@ export type VoiceTunables = {
     translator_second_ask_ms: number;
     /** open text that stood still this long gets its translation prepared before the phrase is final */
     translate_ahead_ms: number;
-    /** the voice keeps the speaker's pace, sped up by this much at most */
+    /** new settled words of a phrase that are translated and said while it goes on; 0: nothing is said before it has ended */
+    along_words: number;
+    /** how long the recognizer must have left those words unchanged */
+    along_settled_ms: number;
+    /** how long the lane waits for the check of what was said that way, before it goes on without a correction */
+    along_correction_ms: number;
+    /** the voice keeps the speaker's pace, sped up by this much at most: above 1.2 it is heard as a sped-up voice */
     pace_max: number;
     output_deadline_ms: number; retry_attempts: number; status_rate_hz: number; passing_fault_ms: number };
   source: { wire_replay_ms: number; pending_finals: number; pending_metadata: number; pressure_retries: number;
@@ -649,8 +667,9 @@ export const DEFAULT_TUNABLES: VoiceTunables = {
     transaction_bytes: MiB, transaction_records: 64, mailbox_requests: 16, mailbox_bytes: 2 * MiB, reply_timeout_ms: 5000 },
   spool: { page_bytes: 256 * 1024, disk_bytes_per_lane: 64 * MiB, memory_bytes_per_lane: 2 * MiB, device_queue_ms: 2000, checkpoint_ms: 250, checkpoint_bytes: 64 * 1024 },
   voice: { prebuffer_ms: 120, flush_deadline_ms: 1000, context_keepalive_ms: 15_000, contexts_per_lane: 2, contexts_per_connection: 5, unplayed_parents_per_lane: 14,
-    translator_job_scalars: 8000, translator_jobs_per_lane: 2, translator_retries: 1, translator_timeout_ms: 20_000,
-    translator_first_token_ms: 6000, translator_second_ask_ms: 1200, translate_ahead_ms: 500, pace_max: 1.2, output_deadline_ms: 6000, retry_attempts: 1, status_rate_hz: 10, passing_fault_ms: 30_000 },
+    translator_job_scalars: 8000, translator_memory_scalars: 8000, translator_jobs_per_lane: 2, translator_retries: 1, translator_timeout_ms: 20_000,
+    translator_first_token_ms: 6000, translator_second_ask_ms: 1200, translate_ahead_ms: 500,
+    along_words: 5, along_settled_ms: 600, along_correction_ms: 2500, pace_max: 1.2, output_deadline_ms: 6000, retry_attempts: 1, status_rate_hz: 10, passing_fault_ms: 30_000 },
   source: { wire_replay_ms: 30_000, pending_finals: 512, pending_metadata: 512, pressure_retries: 8, metadata_wait_ms: 10_000,
     final_tail_ms: 2500, piece_after_ms: 4500, silence_settled_ms: 3000, progress_deadline_ms: 15_000, unanswered_speech_ms: 6000, network_deadline_ms: 6000, reconnect_backoff_ms: 250, reconnect_backoff_max_ms: 30_000, open_timeout_ms: 5000,
     drain_timeout_ms: 5000, soniox_stream_cap_ms: 300 * 60_000, rotation_margin_ms: 15 * 60_000,
@@ -658,7 +677,9 @@ export const DEFAULT_TUNABLES: VoiceTunables = {
   speech: {
     remote_primary: 'elevenlabs', mic_primary: 'elevenlabs', languages: [],
     scribe: { end_of_turn_threshold: 0.9, vad_silence_threshold_secs: 1, safeguard_after_ms: 20_000, safeguard_reply_timeout_ms: 5000 },
-    soniox: { max_endpoint_delay_ms: 500, idle_timeout_ms: 20_000 },
+    // a shorter limit ends a phrase at every pause for breath and guesses the words around it without each other; the end of a
+    // finished phrase comes as soon with this one
+    soniox: { max_endpoint_delay_ms: 3000, idle_timeout_ms: 20_000 },
     // Deepgram's own default of 5000 ms shows lines 4-5 s after the last word
     flux: { eot_threshold: 0.7, eot_timeout_ms: 3000 },
     urls: { elevenlabs: 'wss://api.elevenlabs.io/v1/speech-to-text/realtime', soniox: 'wss://stt-rt.soniox.com/transcribe-websocket',
@@ -696,7 +717,7 @@ function languageList(value: unknown, issues: string[]): string[] {
 /** Documented ranges. The capture and worker keys are read by capture too (CopilotKit `CaptureVoiceTunables`) with these same
  *  ranges, so one configured value means the same bound on both sides of the socket. */
 const BOUND_RANGES: Readonly<Record<string, readonly [number, number]>> = {
-  'source.local_queue': [1, 64],
+  'source.local_queue': [1, 64], 'voice.along_words': [0, 50],
   'capture.worker_connect_retry_ms': [10, 1000], 'capture.worker_start_timeout_ms': [1000, 30_000],
   'capture.worker_reply_timeout_ms': [500, 10_000], 'capture.worker_restart_backoff_ms': [100, 10_000],
   'capture.worker_restarts_per_call': [0, 100], 'capture.prepare_ack_ms': [50, 2000], 'capture.control_timeout_ms': [1000, 30_000],

@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { PCMFrames } from './pcm-frames.ts';
 import { splitAtBoundaries } from './literals.ts';
 import { checkLocators, MAX_HTTP_LOCATORS, type DictionaryLocator } from './dialogue.ts';
-import { InterfaceError, synthesisRefused, type PCMFormat, type VoiceTunables } from './interfaces.ts';
+import { InterfaceError, synthesisRefused, vendorErrorCode, type PCMFormat, type VoiceTunables } from './interfaces.ts';
 
 /** Total `inputs[].text` the HTTP dialogue endpoint documents as reliable per request. */
 export const HTTP_RELIABLE_CHARACTERS = 2000;
@@ -15,6 +15,16 @@ export type HttpDialogueOptions = {
   key: string; model: string; voiceId: string; outputFormat: string; format: PCMFormat; locale: string;
   url: string; tunables: VoiceTunables; locators: DictionaryLocator[]; fetchFn?: typeof fetch;
 };
+
+/** Why a request was refused: the error's own name where the body gives one, else the HTTP status. */
+async function refusalCode(res: Response): Promise<string> {
+  const status = `http_${res.status}`;
+  if (res.status === 401 || !res.body) { await res.body?.cancel(); return status; }
+  try {
+    const { detail } = await res.json() as { detail?: { code?: unknown; status?: unknown } };
+    return vendorErrorCode(detail?.code, detail?.status) ?? status;
+  } catch { return status; }
+}
 
 /** One sealed parent: emits `part (text)` before each request, `pcm {first_frame, pcm}` as frames arrive, then `done`. */
 export class HttpDialogue extends EventEmitter {
@@ -48,7 +58,7 @@ export class HttpDialogue extends EventEmitter {
         method: 'POST', signal: abort.signal, headers: { 'xi-api-key': this.o.key, 'content-type': 'application/json' },
         body: JSON.stringify({ model_id: this.o.model, inputs: [{ text, voice_id: this.o.voiceId }], ...(locators.length ? { pronunciation_dictionary_locators: locators } : {}) }),
       });
-      if (!res.ok || !res.body) { await res.body?.cancel(); return synthesisRefused(`http_${res.status}`); }
+      if (!res.ok || !res.body) return synthesisRefused(await refusalCode(res));
       for await (const chunk of res.body) {
         clearTimeout(stall);
         stall = setTimeout(() => abort.abort(), this.o.tunables.voice.context_keepalive_ms);

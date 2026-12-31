@@ -52,7 +52,7 @@ if !inLaunchd {
         let r = SelfInstall.run(captureOn: args.contains("--capture-off") ? false : args.contains("--capture-on") ? true : nil)
         exit(r.ok ? 0 : 1)
     }
-    // the same removal as Uninstall Mimeet… (Settings › General); each flag adds one choice of that window
+    // the same removal as Uninstall Mimeet… (Settings › About); each flag adds one choice of that window
     if args.contains("--uninstall") {
         let w = SelfInstall.Removal(app: args.contains("--remove-app"), permissions: args.contains("--permissions"), data: args.contains("--data"),
                                     keys: args.contains("--keys"), meetings: args.contains("--meetings"))
@@ -180,8 +180,14 @@ final class Link {
     }
 }
 
-// no link to localspeech: nothing here reads it
-let capture = Link("capture"), engine = Link("engine")
+/// A call goes on: the window opens on it, or, when nothing of it is recorded, the small window asks first, once.
+func openForLiveCall(id: String, app: String, recorded: Bool, via: String) {
+    Log.shared.event(recorded ? "window_auto_open" : "record_ask", ["app": app, "via": via])
+    DispatchQueue.main.async { MainActor.assumeIsolated {
+        if recorded { MainWindow.shared.openForCall(id) } else if !RecordAsk.refused(callID: id) { RecordAsk.shared.show(callID: id, app: app) }
+    } }
+}
+
 // Capture's own fault events, so the bar shows a recording failure even while the engine is down
 var captureFaults: [String: String] = [:]
 capture.onEvent = { m in
@@ -193,8 +199,7 @@ capture.onEvent = { m in
         capture.cmd("status") { r in
             // asked unless this call is being recorded (capture not answering: the window opens as before)
             let off = r != nil && !["capturing", "rebuilding"].contains(r?["state"] as? String ?? "")
-            Log.shared.event(off ? "record_ask" : "window_auto_open", ["app": app])
-            DispatchQueue.main.async { MainActor.assumeIsolated { if off { RecordAsk.shared.show(callID: id, app: app) } else { MainWindow.shared.openForCall() } } }
+            openForLiveCall(id: id, app: app, recorded: !off, via: "call_started")
         }
     }
     if m["type"] as? String == "self_test_result" { DispatchQueue.main.async { MainActor.assumeIsolated { FirstRunModel.shared.selfTestResult(m) } } }
@@ -207,16 +212,18 @@ capture.onEvent = { m in
     }
 }
 // a window process that starts while a call is already live (a crash and restart mid-call, a login during a call) gets no
-// call_started: it asks capture once at startup and opens on that call (cold-start test started_mid_call)
+// call_started: it asks capture once at startup and opens on that call, or asks about it
 var startupCallChecked = false
 func checkLiveCallAtStartup(_ tries: Int = 0) {
     guard !startupCallChecked, tries < 30 else { return }
     capture.cmd("status") { r in
         guard let r else { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { checkLiveCallAtStartup(tries + 1) }; return }
         startupCallChecked = true
-        if let c = r["call"] as? [String: Any], let id = c["call_id"] as? String, !id.isEmpty {
-            Log.shared.event("window_auto_open", ["app": c["app_bundle_id"] as? String ?? "", "via": "startup_live_call"])
-            DispatchQueue.main.async { MainActor.assumeIsolated { MainWindow.shared.openForCall() } }
+        // a recorded call opens, paused or not; a call nothing was recorded of is asked about
+        for (key, recorded) in [("call", true), ("unrecorded_call", false)] {
+            if let c = r[key] as? [String: Any], let id = c["call_id"] as? String, !id.isEmpty {
+                openForLiveCall(id: id, app: c["app_bundle_id"] as? String ?? "", recorded: recorded, via: "startup_live_call")
+            }
         }
     }
 }
@@ -264,8 +271,8 @@ final class Bar: NSObject, NSMenuDelegate {
             // speech on the backup (or this Mac) is no fault, but the bar says it
             let onBackup = (engine.snapshot["fault_matrix"] as? [String: [String: Any]] ?? [:]).filter { $0.key.hasPrefix("speech_") && ($0.value["state"] as? String) == "degraded" }
             let why = onBackup.values.compactMap { $0["detail"] as? String }.first { !$0.isEmpty }.map { " (\($0))" } ?? ""
-            return faults.isEmpty ? ("In call", "waveform.circle.fill", onBackup.isEmpty ? "listening to this call" : "listening; speech on the backup service\(why)") : ("Fault", "exclamationmark.triangle.fill", "in call; \(faults.count) problem(s)")
-        default: return faults.isEmpty ? ("Idle", "waveform", "waiting for a call") : ("Fault", "exclamationmark.triangle.fill", "\(faults.count) problem(s)")
+            return faults.isEmpty ? ("In call", "waveform.circle.fill", onBackup.isEmpty ? "listening to this call" : "listening; speech on the backup service\(why)") : ("Fault", "exclamationmark.triangle.fill", "in call; \(faults.count) problem\(faults.count == 1 ? "" : "s")")
+        default: return faults.isEmpty ? ("Idle", "waveform", "waiting for a call") : ("Fault", "exclamationmark.triangle.fill", "\(faults.count) problem\(faults.count == 1 ? "" : "s")")
         }
     }
     func time(_ d: Date?) -> String { guard let d else { return "start" }; let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f.string(from: d) }
@@ -359,7 +366,7 @@ final class Bar: NSObject, NSMenuDelegate {
     }
     /// Service keys now live in Settings › Keys (the same checks and Keychain storage as Keys).
     @objc func openMain() { MainActor.assumeIsolated { MainWindow.shared.show() } }
-    @objc func openSettings() { MainActor.assumeIsolated { SettingsWindow.shared.show(.general) } }
+    @objc func openSettings() { MainActor.assumeIsolated { SettingsWindow.shared.show() } }
     @objc func helpGuide() { if let url = URL(string: "https://github.com/mondegreens/mimeet#readme") { NSWorkspace.shared.open(url) } }
     /// Every way to quit ends in `AppDelegate.applicationShouldTerminate`: this item, ⌘Q and Quit in the Dock.
     @objc func quitAll() { DispatchQueue.main.async { NSApp.terminate(nil) } }
@@ -478,12 +485,13 @@ capture.start(); engine.start()
 /// The service keys: names, Keychain storage and the live check (Settings › Keys is the one place to enter them).
 enum Keys {
     static let service = "meeting-copilot"
-    static let names = ["anthropic", "elevenlabs", "deepgram", "soniox", "pokee"]
-    /// Keys that turn nothing off when missing while another key covers the same work (Pokee's Isaac answers Ask when its key is there;
-    /// Claude does it when Pokee is absent): they never make the menu say "some features are off".
-    static let optional: Set<String> = ["pokee"]
-    static let titles = ["anthropic": "Anthropic (Claude: notes, translation, Ask)", "elevenlabs": "ElevenLabs (speech, both sides)",
-                         "deepgram": "Deepgram (optional speech)", "soniox": "Soniox (backup speech)", "pokee": "Pokee (Isaac: Ask)"]
+    /// In the order a person meets them: the two that voice translation needs, the one that answers Ask, then the two optional ones.
+    static let names = ["elevenlabs", "anthropic", "pokee", "soniox", "deepgram"]
+    /// Keys that turn nothing off when missing: with ElevenLabs and Anthropic everything works, the others make it sooner, stand by or
+    /// do the same work. They never make the menu say "some features are off".
+    static let optional: Set<String> = ["soniox", "deepgram", "pokee"]
+    static let titles = ["anthropic": "Anthropic (Claude: notes, translation, Ask)", "elevenlabs": "ElevenLabs (transcript, translated voice)",
+                         "deepgram": "Deepgram (optional: your microphone's transcript)", "soniox": "Soniox (optional: faster translation)", "pokee": "Pokee (Ask: answers from your meetings)"]
     /// Where each service hands out its API keys (docs/guide/models.md names the same pages).
     static let pages = ["anthropic": "https://platform.claude.com/settings/keys", "elevenlabs": "https://elevenlabs.io/app/developers/api-keys",
                         "deepgram": "https://console.deepgram.com/", "soniox": "https://console.soniox.com/", "pokee": "https://console.pokee.ai/keys"]
@@ -505,15 +513,48 @@ enum Keys {
     /// A service key is printable ASCII; anything else (a line break inside a paste) is refused before it reaches `security -i`, where
     /// a line break would start a second command.
     static func isKeyText(_ v: String) -> Bool { !v.isEmpty && v.unicodeScalars.allSatisfy { $0.value >= 0x21 && $0.value <= 0x7e } }
+    /// Why a text is not sent to a service at all: it cannot be a key, or it is the key of another one. The clipboard may hold
+    /// anything. Only Anthropic's keys have a start of their own to tell them by.
+    static func refusal(_ k: String, _ v: String) -> String? {
+        let anthropicStart = "sk-ant-", shortest = 16
+        guard isKeyText(v), v.count >= shortest else { return "Not a key for \((titles[k] ?? k).components(separatedBy: " (")[0]): copy the key on the service\u{2019}s page, then paste it here." }
+        if v.hasPrefix(anthropicStart) != (k == "anthropic") {
+            return k == "anthropic" ? "This is not an Anthropic key: they start with \(anthropicStart)." : "This is an Anthropic key: paste it in the Anthropic row."
+        }
+        return nil
+    }
     static func save(_ k: String, _ v: String) -> Bool {
         guard isKeyText(v), names.contains(k) else { return false }
         let q = { (x: String) in "\"" + x.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
         _ = run(["-i"], stdin: "add-generic-password -U -s \(service) -a \(k) -l \(q("Mimeet: " + k)) -j \(q("Mimeet service key")) -w \(q(v))\n")
         return read(k) == v
     }
-    /// One free request with the key: 2xx works; 401/403 rejected (an ElevenLabs key limited to speech-to-text answers 401
-    /// "missing_permissions" here and still works); anything else is "could not check".
-    static func check(_ k: String, _ key: String, done: @escaping (String, Bool?) -> Void) {
+    /// What one free request told about a key: a word or two beside it, whether it works, and what the person should know besides.
+    struct Checked: Equatable { let text: String; let ok: Bool?; var note: String? = nil }
+    static let freePlanNote = "Your ElevenLabs key works for the transcript. Voice translation needs a paid ElevenLabs plan."
+    static let limitedKeyNote = "Your ElevenLabs key is limited, so its plan could not be checked. Voice translation needs a paid plan and a key that allows text to speech and voices."
+    /// 2xx works; 401/403 rejected (a limited ElevenLabs key answers 401 "missing_permissions" here and may still do its work);
+    /// anything else is "could not check". ElevenLabs' free plan does not give its stock voices to other apps, so it is told apart.
+    static func judge(_ k: String, code: Int, body: String) -> Checked {
+        if (200..<300).contains(code) {
+            let account = JSONLine.decode(Substring(body)), tier = (account?["subscription"] as? [String: Any])?["tier"] as? String
+            return k == "elevenlabs" && tier == "free" ? Checked(text: "works, free plan", ok: true, note: freePlanNote) : Checked(text: "works", ok: true)
+        }
+        if k == "elevenlabs" && code == 401 && body.contains("missing_permissions") { return Checked(text: "limited key", ok: nil, note: limitedKeyNote) }
+        if code == 401 || code == 403 { return Checked(text: "rejected by the service: check the key", ok: false) }
+        return Checked(text: "could not check now: try again in a minute", ok: nil)
+    }
+    /// What became of a pasted text.
+    enum Pasted: Equatable { case refused(String), checked(Checked, stored: Bool) }
+    /// A pasted key is checked with its service and stored unless the service refused it.
+    static func accept(_ k: String, _ pasted: String, done: @escaping (Pasted) -> Void) {
+        let key = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let why = refusal(k, key) { done(.refused(why)); return }
+        check(k, key) { found in done(.checked(found, stored: found.ok != false && save(k, key))) }
+    }
+    /// One free request that tells whether a key works. A text that is no key for this service is not sent, wherever it came from.
+    static func check(_ k: String, _ key: String, done: @escaping (Checked) -> Void) {
+        if let why = refusal(k, key) { done(Checked(text: "not a key", ok: false, note: why)); return }
         var r: URLRequest
         switch k {
         case "anthropic": r = URLRequest(url: URL(string: "https://api.anthropic.com/v1/models?limit=1")!); r.setValue(key, forHTTPHeaderField: "x-api-key"); r.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
@@ -525,14 +566,9 @@ enum Keys {
         r.timeoutInterval = 10
         URLSession.shared.dataTask(with: r) { data, resp, err in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0; let body = String(data: data ?? Data(), encoding: .utf8) ?? ""
-            let res: (String, Bool?)
-            if let err { res = ("no connection: \(err.localizedDescription)", nil) }
-            else if (200..<300).contains(code) { res = ("works", true) }
-            else if k == "elevenlabs" && code == 401 && body.contains("missing_permissions") { res = ("works (key limited to some features)", true) }
-            else if code == 401 || code == 403 { res = ("rejected by the service: check the key", false) }
-            else { res = ("could not check now: try again in a minute", nil) }
-            Log.shared.event("key_check", ["key": k, "http": code, "ok": res.1 ?? false])
-            DispatchQueue.main.async { done(res.0, res.1) }
+            let res = err.map { Checked(text: "no connection: \($0.localizedDescription)", ok: nil) } ?? judge(k, code: code, body: body)
+            Log.shared.event("key_check", ["key": k, "http": code, "ok": res.ok ?? false])
+            DispatchQueue.main.async { done(res) }
         }.resume()
     }
 }
@@ -553,6 +589,7 @@ Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
 if Config.globalShortcuts { registerHotkeys(bar) }
 registerPower()
 MainActor.assumeIsolated { MWTest.start() }
+MainActor.assumeIsolated { Updates.shared.watch(); LeftRecordings.remove() }
 // Opening Mimeet.app by hand shows the window (the app's own launch posts this, see the top of this file)
 func openRequested() -> Bool {
     let f = Paths.run + "/open-window-request"

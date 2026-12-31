@@ -85,9 +85,11 @@ enum VoiceSpanCheck {
 }
 
 /// Turns the processed channel's events (absolute local-ring samples) into the worker's messages in its view. Speech activity is
-/// reported when it starts, as an empty range at its first sample, and again with the whole range when it ends.
+/// reported when it starts, as an empty range at its first sample, and again with the whole range when it ends. A sound that may be speech
+/// is reported in the same way with `speech` false.
 struct VoiceWorkerEvents {
     private var speechStart: [SourceKind: UInt64] = [:]
+    private var soundStart: [SourceKind: UInt64] = [:]
 
     enum Message {
         case final(AsrFinal)
@@ -106,6 +108,14 @@ struct VoiceWorkerEvents {
             }
             guard edge == "end", let start = speechStart.removeValue(forKey: kind), sample >= start else { return nil }
             return .vad(LocalVad(sourceRef: view.ref, range: SampleRange(first: Int64(start), endExclusive: Int64(sample)), speech: true))
+        case "sound":
+            guard let sample = Self.u64(fields["sample"]), let edge = fields["kind"] as? String else { return nil }
+            if edge == "start" {
+                soundStart[kind] = sample
+                return .vad(LocalVad(sourceRef: view.ref, range: SampleRange(first: Int64(sample), endExclusive: Int64(sample)), speech: false))
+            }
+            guard edge == "end", let start = soundStart.removeValue(forKey: kind), sample > start else { return nil }
+            return .vad(LocalVad(sourceRef: view.ref, range: SampleRange(first: Int64(start), endExclusive: Int64(sample)), speech: false))
         case "asr_final":
             guard let first = Self.u64(fields["first_sample"]), let end = Self.u64(fields["last_sample"]), end >= first,
                   let model = fields["model"] as? String else { return nil }

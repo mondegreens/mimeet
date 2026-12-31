@@ -22,7 +22,7 @@ final class ContractFixturesTests: XCTestCase {
     private static let workerToCapture: [String: Decode] = [
         "worker_hello": decoder(WorkerHello.self), "lane_ready": decoder(LaneReady.self), "lane_prepare_failed": decoder(LanePrepareFailed.self),
         "pcm_block": decoder(PCMBlockMessage.self), "parent_end": decoder(ParentEnd.self), "cancel_status": decoder(CancelStatus.self),
-        "cancel_lane": decoder(CancelLane.self), "lane_status": decoder(LaneStatus.self), "lane_fault": decoder(LaneFaultMessage.self),
+        "cancel_lane": decoder(CancelLane.self), "hold_voice": decoder(HoldVoice.self), "lower_voice": decoder(LowerVoice.self), "lane_status": decoder(LaneStatus.self), "lane_fault": decoder(LaneFaultMessage.self),
         "pcm_checkpoint_ack": decoder(PCMCheckpointAck.self), "receipt_ack": decoder(ReceiptAck.self), "call_end_complete": decoder(CallEndComplete.self),
         "source_pin": decoder(SourcePin.self), "source_unpin": decoder(SourceUnpin.self),
     ]

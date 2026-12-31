@@ -63,7 +63,7 @@ function engine(o: { lines: Line[]; keys: { anthropic: string; pokee: string }; 
   const cards: Record<string, unknown>[] = [];
   const e = new AskEngine({ keys: o.keys, ledger, callId: 'ask-readers', frozenSystem: 'No brief.', lines: () => o.lines, files: () => o.files ?? [],
     snippets: async () => [], earlier: async () => ({ passages: (o.earlier ?? []).map((x, i) => ({ id: `P${i + 1}`, text: x.text, kind: 'said' as const, who: 'Dana', meeting: x.meeting, date: '2026-12-01', dir: x.dir })), complete: true }),
-    readMeeting: o.readMeeting, filter: { briefText: '', briefClients: [] }, emit: (_n, a) => { cards.push(a); } });
+    readMeeting: o.readMeeting, emit: (_n, a) => { cards.push(a); } });
   return { e, cards };
 }
 
@@ -146,15 +146,15 @@ try {
   reset();
   { const room = charsFor('isaac', fullReadTokens('isaac')), big = 'w '.repeat(Math.floor(room * 0.45 / 2));
     const meetings = Array.from({ length: 12 }, (_, i) => ({ id: `M${i + 1}`, dir: `/m/${i + 1}`, text: `MEETING ${i + 1} ${big}` }));
-    pkReplies = [{ text: '{"answer":"part one","sources":["M1"]}' }, { text: '{"answer":"part two","sources":["M3"]}' }, { text: '{"answer":"part three","sources":["M5"]}' }, { text: '{"answer":"part four","sources":["M7"]}' }, { text: '{"answer":"joined","sources":["M1","M3","M5","M7"]}' }];
+    pkReplies = [{ text: '{"answer":"part one","sources":["M1"]}' }, { text: '{"answer":"part two","sources":["M3"]}' }, { text: '{"answer":"part three","sources":["M5"]}' }, { text: '{"answer":"part four has 12","sources":["M7"],"in_words":[{"number":"12","source":"w w"}]}' }, { text: '{"answer":"joined, 12","sources":["M1","M3","M5","M7"]}' }];
     const a = await answerOverMeetings('What did we decide this quarter?', meetings, { key: 'p', ledger, callId: 'ask-readers' });
     const reads = pk.log.slice(0, 4).map((x) => (x.body.messages ?? []).reduce((n, m) => n + m.content.length, 0));
     // which meetings left the Mac: the first eight (best first) in the four reads, M9-M12 never; each meeting read once, in one piece
     const readTexts = pk.log.slice(0, 4).map((x) => (x.body.messages ?? []).map((m) => m.content).join('\n'));
     const sentIds = readTexts.map((t) => [...t.matchAll(/MEETING (\d+) /g)].map((m) => Number(m[1])));
     const flat = sentIds.flat();
-    check('R8', 'Home with Pokee: whole meetings packed within the proven size, 4 requests at most, then one join; the meetings past the room never leave the Mac',
-      'answer' in a && pk.log.length === 5 && reads.every((n) => n <= room + 5000) && a.answer === 'joined' && a.notRead === 4
+    check('R8', 'Home with Pokee: whole meetings packed within the proven size, 4 requests at most, then one join, which keeps a number a part quoted in words; the meetings past the room never leave the Mac',
+      'answer' in a && pk.log.length === 5 && reads.every((n) => n <= room + 5000) && a.answer === 'joined, 12' && a.notRead === 4
         && flat.length === 8 && new Set(flat).size === 8 && flat.every((n) => n <= 8) && !readTexts.some((t) => /MEETING (9|10|11|12) /.test(t)),
       { requests: pk.log.length, largest_read: Math.max(...reads), room, answer: 'answer' in a ? a.answer : a.failed, not_read: 'notRead' in a ? a.notRead : null, meetings_per_read: sentIds }); }
 

@@ -6,7 +6,8 @@ import path from 'node:path';
 import { Client, Ring, CAP, sleep, rmsDb, peakHz, readMarks, validateMsg, validate, pctl, schema } from './lib.mjs';
 
 const [bin, outFile] = process.argv.slice(2);
-const MC = path.join(process.env.TMPDIR || '/tmp', 'mc-c1');
+// a folder of its own: two runs at once in one folder replace each other's rings
+const MC = path.join(process.env.TMPDIR || '/tmp', `mc-c1-${process.pid}`);
 const SOCK = path.join(MC, 'run', 'capture.sock');
 const R = { rules: {}, notes: [] };
 const rule = (k, pass, data) => { R.rules[k] = { pass: !!pass, ...data }; console.log(k, pass ? 'PASS' : 'FAIL', JSON.stringify(data, (q, v) => (typeof v === 'bigint' ? Number(v) : v)).slice(0, 400)); };
@@ -373,8 +374,9 @@ try {
 } catch (e) {
   R.error = String(e.stack || e);
   console.log('ERROR', e);
-  try { proc.kill('SIGTERM'); } catch {}
+  try { await stopCapture(); } catch {}
 }
+fs.rmSync(MC, { recursive: true, force: true });
 R.all_pass = Object.values(R.rules).every((r) => r.pass) && !R.error;
 save();
 console.log('ALL', R.all_pass);

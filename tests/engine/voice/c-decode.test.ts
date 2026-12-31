@@ -125,4 +125,9 @@ describe('main is held to the events the worker sends', () => {
     const m = event(1); m.event.kind = 'rumour';
     refused(decodeWorkerToMain, m, /kind/);
   });
+  // catches: the sentence that tells the others about the recording is refused on its way, so the transcript never shows it
+  it('accepts the notice said to the others and its fate', () => {
+    for (const fields of [{ target: 'en', text: 'This call is recorded.' }, { state: 'unsaid', reason: 'lane_stopped' }])
+      assert.doesNotThrow(() => decodeWorkerToMain({ type: 'voice_event', lane: 'speak', event: { type: 'notice', admission_id: 'notice:en:1', ...fields } }));
+  });
 });

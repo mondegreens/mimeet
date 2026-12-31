@@ -57,6 +57,7 @@ enum VoiceScript {
     @Published var level: Float = 0
     /// seconds in which the person was speaking
     @Published var voiced = 0.0
+    let microphone = MicrophoneQuestion()
     private var recorder: AVAudioRecorder?
     private var timer: Timer?
     static var file: URL { URL(fileURLWithPath: Paths.mc + "/voice/my-voice.m4a") }
@@ -76,13 +77,8 @@ enum VoiceScript {
     }
 
     func start() {
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized: begin()
-        case .notDetermined: AVCaptureDevice.requestAccess(for: .audio) { ok in Task { @MainActor in ok ? self.begin() : self.denied() } }
-        default: denied()
-        }
+        microphone.ask { $0 ? self.begin() : (self.step = .failed(MicrophoneQuestion.denied)) }
     }
-    private func denied() { step = .failed("Mimeet may not use the microphone. Allow it in System Settings › Privacy & Security › Microphone, then try again.") }
     private func begin() {
         do {
             try FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -114,7 +110,11 @@ enum VoiceScript {
                 : .failed("Mimeet heard only \(Int(self.voiced)) seconds of speech; it needs at least a minute. Check that the right microphone is chosen, sit closer to it, and try again.")
         }
     }
-    func discard() { recorder?.stop(); timer?.invalidate(); try? FileManager.default.removeItem(at: Self.file); seconds = 0; voiced = 0; step = .idle }
+    func discard() { microphone.withdraw(); recorder?.stop(); timer?.invalidate(); try? FileManager.default.removeItem(at: Self.file); seconds = 0; voiced = 0; step = .idle }
+
+    private var closed = false
+    /// The sheet is gone: nobody could stop the recording or send it. One on its way to ElevenLabs is deleted when that ends.
+    func close() { closed = true; if step != .sending { discard() } }
 
     /// Asks ElevenLabs for the voice; on success the voice id becomes Speak as's voice (applies from the next call).
     func makeVoice(name: String, saved: @escaping (String) -> Void) {
@@ -128,6 +128,7 @@ enum VoiceScript {
             } else {
                 step = .failed(r.json["message"] as? String ?? r.error ?? "ElevenLabs did not make the voice. Try again in a moment.")
                 Log.shared.event("voice_clone_failed", ["reason": r.json["reason"] as? String ?? "unknown"])
+                if closed { discard() }
             }
         }
     }
@@ -175,15 +176,16 @@ struct RecordVoiceSheet: View {
             }
         }
         .animation(.smooth(duration: 0.25), value: rec.step)
+        .onDisappear { rec.close() }
     }
 
     // ---- the parts, top to bottom ----
 
     private var header: some View {
         VStack(spacing: 8) {
-            Image(systemName: "waveform").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 48, height: 48).background(Circle().fill(Color.accentColor.gradient))
-            Text("Record Your Voice").font(.system(size: 24, weight: .bold))
+            Image(systemName: "waveform").font(.system(size: 22, weight: .semibold)).foregroundStyle(Look.onButton)
+                .frame(width: 48, height: 48).background(Circle().fill(Look.button.gradient))
+            Look.heading("Record Your Voice", 22, classic: .system(size: 24, weight: .bold))
             Text("Read the text aloud the way you speak in a meeting. Mimeet stops on its own when it has enough, in about two minutes.")
                 .font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
@@ -273,17 +275,17 @@ struct RecordVoiceSheet: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Label("Sent to ElevenLabs only when you press Make My Voice, then deleted here", systemImage: "lock.fill").font(.subheadline).foregroundStyle(.secondary)
+            Label("Sent to ElevenLabs only when you click Make My Voice, then deleted here", systemImage: "lock.fill").font(.subheadline).foregroundStyle(.secondary)
             Spacer()
             if rec.step == .recorded || isFailedAfterRecording {
                 Button("Record Again") { consent = false; rec.discard(); rec.start() }
             }
             if rec.step == .done {
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).mainButton()
             } else {
                 Button("Cancel") { rec.discard(); dismiss() }.keyboardShortcut(.cancelAction).disabled(rec.step == .sending)
                 Button(rec.step == .sending ? "Making Your Voice…" : "Make My Voice") { rec.makeVoice(name: "My voice (Mimeet)", saved: saved) }
-                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction).mainButton()
                     .disabled(!(rec.step == .recorded || isFailedAfterRecording) || !consent || !hasKey).cov("settings.voice_out.make_voice")
             }
         }
@@ -305,7 +307,7 @@ struct RecordVoiceSheet: View {
     private var ringColor: Color { rec.step == .recording ? .red : .green }
     private var statusText: String {
         switch rec.step {
-        case .idle: return hasKey ? "Press to start, then read at your usual pace" : "Needs an ElevenLabs key: add it in Settings › Keys"
+        case .idle: return hasKey ? "Click to start, then read at your usual pace" : "Needs an ElevenLabs key: add it in Settings › Keys"
         case .recording: return rec.voiced < VoiceScript.minVoiced ? "Listening… keep reading" : "Almost there… keep reading"
         case .recorded: return "Recorded \(time(rec.seconds)). Check the box, then Make My Voice."
         case .sending: return "ElevenLabs is making your voice…"

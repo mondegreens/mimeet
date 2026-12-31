@@ -173,6 +173,31 @@ final class ClockBridgeTests: XCTestCase {
         }
     }
 
+    /// How far behind the call the listener is: what waits beyond the lead, in milliseconds.
+    private func behindMs(_ d: ClockBridge.Diagnostics, _ rate: Double) -> Double { Double(d.offsetFrames) / rate * 1000 }
+
+    /// Bluetooth headphones on a live call played 0.56 % slower than the sound came, more than the window the two clocks are measured in
+    /// allows: the queue filled in the first seconds, and the other side was heard half a second late or more for the whole call.
+    func testHeadphonesThatPlaySlowerThanTheSoundComesDoNotFallBehind() throws {
+        for ppm in [-13_000.0, -7_500, 5_100, 5_900, 10_000, 15_000] {
+            let run = try played(quantum: 882, inputRate: 48_000, outputRate: 44_100, ppm: ppm, stallMs: 8, seconds: 60)
+            print("METRIC headphones \(ppm) ppm away, after a minute: \(behindMs(run.diagnostics, 44_100)) ms behind, rate \(run.diagnostics.rate), missing \(run.missing), overflows \(run.diagnostics.overflowEpisodes)")
+            XCTAssertLessThan(abs(behindMs(run.diagnostics, 44_100)), 60, "\(ppm) ppm")
+            XCTAssertEqual(run.diagnostics.overflowEpisodes, 0, "\(ppm) ppm"); XCTAssertLessThan(run.missing, 4_410, "\(ppm) ppm")
+        }
+    }
+
+    /// What piled up while the headphones changed mode must not stay in the listener's ear for minutes.
+    func testABacklogIsCaughtUpWithinAMinuteWithNothingLost() throws {
+        let subject = try bridge()
+        for _ in 0..<20 { XCTAssertTrue(write(subject, [Float](repeating: 0.25, count: framesPerStep))) }
+        let before = behindMs(subject.snapshot(), outputRate)
+        let last = try XCTUnwrap(run(subject, ppm: 0, seconds: 60, settleSeconds: 59).snapshots.last)
+        print("METRIC backlog: \(before) ms, after a minute \(behindMs(last, outputRate)) ms")
+        XCTAssertGreaterThan(before, 300); XCTAssertLessThan(behindMs(last, outputRate), 60)
+        XCTAssertEqual(last.underrunFrames, 0); XCTAssertEqual(last.overflowEpisodes, 0)
+    }
+
     func testNoSoundIsMissingWithDriftingClocksAndALateWorker() throws {
         for ppm in [-300.0, 300] {
             for quantum in [512, 3763, 8192] {

@@ -74,6 +74,33 @@ describe('main asks for events after its last durable line', () => {
   });
 });
 
+describe('main restarted in the middle of a call', () => {
+  // failure: after a restart the rest of the call has no transcript. Main says hello before capture has told it which capture this
+  // is, the worker refuses that hello, and nothing asks again
+  it('says hello again once the worker refused it, and gets what was said', async () => {
+    server.onConnection = (connection) => {
+      connection.socket.on('data', () => {
+        for (const message of connection.ofType('main_hello') as Record<string, unknown>[]) {
+          if (message.answered) continue;
+          message.answered = true;
+          if (field(message, 'capture_instance') !== INSTANCE) { connection.send({ ...replyTo(message), ok: false, value: undefined, error: 'stale_identity' }); continue; }
+          connection.send(replyTo(message));
+          connection.send(sourceEvent(2, 10, 0));
+        }
+      });
+    };
+    let instance = '';
+    const consumed: number[] = [];
+    consumer = makeConsumer({ sock: server.path, callId: CALL, captureInstance: () => instance, transcriptFile: transcript, consume: (_event, cursor) => { consumed.push(cursor); } });
+    void consumer.start();
+    const refused = await connected();
+    instance = INSTANCE;
+    await waitFor(() => consumed.length > 0, 3000, 'the words said since the restart');
+    assert.deepEqual(consumed, [10]);
+    assert.equal(refused.closed, true);
+  });
+});
+
 describe('main advances its cursor only after durable consumption', () => {
   it('acknowledges an event with its cursor once the consumer returned', async () => {
     const seen: number[] = [];

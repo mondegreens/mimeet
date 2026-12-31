@@ -67,8 +67,11 @@ final class ChannelSpeech: ChannelProcessor, @unchecked Sendable {
         return end
     }
     static let trace = ProcessInfo.processInfo.environment["LS_VAD_TRACE"] == "1"
-    init(channel: Channel, models: Models, emit: @escaping (String, [String: Any]) -> Void) {
+    /// Set for the sound a translated voice may have to give way to. Used on the follower's queue only.
+    private var onset: SoundOnset?
+    init(channel: Channel, models: Models, tellsSounds: Bool = false, emit: @escaping (String, [String: Any]) -> Void) {
         self.channel = channel; self.models = models; self.emit = emit
+        onset = tellsSounds ? SoundOnset() : nil
         let vm = models.vadModel, nd = models.nemotronDir, lu = models.lseendURL, ch = channel
         _ = pump.wait { [self] in
             if let vm { let v = VadManager(config: VadConfig(defaultThreshold: 0.6), vadModel: vm); vad = v; vadState = await v.makeStreamState() }
@@ -94,13 +97,22 @@ final class ChannelSpeech: ChannelProcessor, @unchecked Sendable {
     }
 
     func process(_ x: UnsafeBufferPointer<Int16>, first: UInt64, epoch e: UInt64) {
+        for edge in onset?.hear(x) ?? [] {
+            switch edge {
+            case .began(let at): emit("sound", ["channel": channel.name, "epoch": e, "kind": "start", "sample": first + UInt64(at)])
+            case .ended(let at): emit("sound", ["channel": channel.name, "epoch": e, "kind": "end", "sample": first + UInt64(at)])
+            }
+        }
         let f = x.map { Float($0) / 32768 }
         pump.run { [self] in await handle(f, first: first, epoch: e) }
     }
     func reset(epoch e: UInt64, reason: String) {
+        onset?.reset()
         pump.run { [self] in
             if uttStart != nil { await finishUtterance(end: uttStart! + uttFed, reason: reason) }
             if let v = vad { vadState = await v.makeStreamState() }
+            // whoever was told that somebody speaks is told that this view of the sound hears them no more
+            if speaking { emit("vad", ["channel": channel.name, "epoch": epoch, "kind": "end", "sample": vadBase + vadFed, "model": "silero", "reason": reason]) }
             vadBuf = []; vadFed = 0; speaking = false; silenceRunStart = nil; recent = []; preroll = []; uttStart = nil; pendingEnd = nil
             if diar != nil { diar?.reset(); diarFed = 0; diarEmitted = []; emit("diar_reset", ["channel": channel.name, "epoch": epoch, "reason": reason]) }
             epoch = e

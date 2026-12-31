@@ -89,7 +89,6 @@ extension Capture {
             guard let bar = server.snapshot().first(where: { $0.role == "bar" && $0.helloReceived }) else { ack(false, "bar_not_connected"); return }
             ack(true); runSelfTest(id: id, bar: bar)
         case "request_permissions":
-            // setup asks only for the microphone and system audio: this build never asks for screen recording
             ack(true); requestPermissions(id: id)
         case "permissions_status":
             let mic: String

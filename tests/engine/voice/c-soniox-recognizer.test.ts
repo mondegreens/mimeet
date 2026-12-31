@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { committedTexts, openSonioxRecognizer, reasonsOf, sonioxFinalIndex, type RecognizerRig, type SonioxOptions } from './fixtures/engine-shapes.ts';
 import { field, makeTempDir, removeDir, textOf, waitFor } from './fixtures/wait.ts';
-import { END_TOKEN, FIN_TOKEN, SonioxMock, wordTokens, type SonioxMockOptions, type SonioxStream } from './mock-vendors/soniox.ts';
+import { clauseTokens, END_TOKEN, FIN_TOKEN, SonioxMock, wordTokens, type SonioxMockOptions, type SonioxStream } from './mock-vendors/soniox.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
@@ -42,9 +42,93 @@ describe('soniox session is opened with exactly the planned start request', () =
     assert.equal('api_key' in config, false);
   });
 
+  // catches: people in one room are told apart only while their side is translated
+  it('asks who speaks, translated or not', async () => {
+    assert.equal((await open()).stream.config.enable_speaker_diarization, true);
+    assert.equal((await open({}, { translateTo: 'ru' })).stream.config.enable_speaker_diarization, true);
+  });
+
   it('uses the rate of the view it was given', async () => {
     const { stream } = await open({}, { rate: 16000 });
     assert.equal(stream.config.sample_rate, 16000);
+  });
+});
+
+// Failures a person meets: the service's own translation is read out or written into the transcript as words the person said; a clause
+// holds a word twice or misses one, so the listener does.
+describe('a soniox session that translates tells each clause as it is finished', () => {
+  // catches: the target is not asked for
+  it('asks for one-way translation into the target, and only then', async () => {
+    const { mock, stream } = await open({}, { translateTo: 'ru' });
+    assert.deepEqual(mock.refusals, []);
+    assert.deepEqual(stream.config.translation, { type: 'one_way', target_language: 'ru' });
+    assert.equal('translation' in (await open()).stream.config, false);
+  });
+
+  // catches: translated tokens are taken for words
+  it('never takes a word of the translation for one that was said', async () => {
+    const { rig, stream } = await open({}, { translateTo: 'ru' });
+    stream.emit([...clauseTokens(['we', 'agree'], 0, 'мы согласны'), ...wordTokens(['and', 'then'], 900, 280, '1', 'en', false)]);
+    await rig.tape.waitForCount('partial', 1, 3000);
+    stream.emit([...clauseTokens(['and', 'then'], 900, 'и затем'), END_TOKEN]);
+    await rig.tape.waitForCount('committed', 1, 3000);
+    assert.deepEqual(committedTexts(rig.tape), ['we agree and then']);
+    for (const text of rig.tape.named('partial').map(textOf)) assert.doesNotMatch(text, /[а-я]/);
+    assert.equal(field(rig.tape.named('committed')[0], 'language_code'), 'en');
+  });
+
+  // catches: a clause is counted from the beginning of the phrase each time
+  it('gives every word in exactly one clause, as the final will hold it', async () => {
+    const { rig, stream } = await open({}, { translateTo: 'ru' });
+    stream.emit(clauseTokens(['we', 'agree'], 0));
+    stream.emit(clauseTokens(['on', 'the', 'price'], 900));
+    stream.emit([END_TOKEN]);
+    stream.emit([...clauseTokens(['next', 'one'], 3000), END_TOKEN]);
+    await rig.tape.waitForCount('committed', 2, 3000);
+    const clauses = rig.tape.named('clause') as { text: string; from: number; start_s: number; end_s: number }[], [first, second] = committedTexts(rig.tape);
+    assert.deepEqual(clauses.map((c) => c.text.trim()), ['we agree', 'on the price', 'next one']);
+    assert.equal(clauses[0]!.text + clauses[1]!.text, first);
+    assert.equal(first!.slice(clauses[1]!.from), clauses[1]!.text);
+    assert.equal(clauses[2]!.from, 0);
+    assert.equal(clauses[2]!.text.trim(), second!.trim());
+    assert.deepEqual([clauses[1]!.start_s, clauses[1]!.end_s > 0.9], [0.9, true]);
+  });
+});
+
+// Failures a person meets: they hear a long speech twice, because the other side's own app speaks into one endless phrase of two languages;
+// or a sentence is cut in pieces at every foreign word in it.
+describe('a side that may be heard in two voices, the person and what an app says for them', () => {
+  const two = { translateTo: 'ru', twoVoices: true };
+  const spoken = (language: string) => (words: string[], at: number) => wordTokens(words, at, 280, '1', language).map((t) => ({ ...t, text: ` ${t.text.trim()}` })), ru = spoken('ru'), en = spoken('en');
+  const texts = (rig: RecognizerRig): string[] => committedTexts(rig.tape).map((t) => t.trim());
+  // catches: the phrase goes on until somebody is silent
+  it('ends a phrase where the words go over into the other language, and back', async () => {
+    const { rig, stream } = await open({}, two);
+    stream.emit([...en(['we', 'agree', 'on', 'this'], 0), ...ru(['мы', 'согласны', 'с', 'этим'], 1500), ...en(['and', 'then', 'we', 'go'], 3000), END_TOKEN]);
+    await rig.tape.waitForCount('committed', 3, 3000);
+    assert.deepEqual(texts(rig), ['we agree on this', 'мы согласны с этим', 'and then we go']);
+    assert.deepEqual(rig.tape.named('committed').map((c) => field(c, 'language_code')), ['en', 'ru', 'en']);
+  });
+  // catches: every change of language is another voice
+  it('keeps a phrase whole with a word or two of the other language in it or before it', async () => {
+    const { rig, stream } = await open({}, two);
+    stream.emit([...ru(['ладно'], 0), ...en(['we', 'agree', 'on', 'renting', 'the'], 400), ...ru(['дача', 'опять'], 1900), ...en(['for', 'the', 'summer'], 2600), END_TOKEN]);
+    await rig.tape.waitForCount('committed', 1, 3000);
+    assert.deepEqual(texts(rig), ['ладно we agree on renting the дача опять for the summer']);
+  });
+  // catches: the person's own side is cut as well
+  it('is told apart only where it was asked for', async () => {
+    const { rig, stream } = await open({}, { translateTo: 'ru' });
+    stream.emit([...en(['we', 'agree', 'on', 'this'], 0), ...ru(['мы', 'согласны', 'с', 'этим'], 1500), END_TOKEN]);
+    await rig.tape.waitForCount('committed', 1, 3000);
+    assert.equal(texts(rig).length, 1);
+  });
+  // catches: a clause takes the first words of the other voice with it, and the phrase no longer holds what was told of it
+  it('gives a clause only the words of its own voice', async () => {
+    const { rig, stream } = await open({}, two);
+    stream.emit([...en(['we', 'agree', 'on', 'this'], 0), ...ru(['мы', 'согласны'], 1500), ...clauseTokens(['now'], 2200, 'сейчас').slice(-1)]);
+    await rig.tape.waitForCount('clause', 1, 3000);
+    assert.deepEqual((rig.tape.named('clause') as { text: string }[]).map((c) => c.text.trim()), ['we agree on this']);
   });
 });
 

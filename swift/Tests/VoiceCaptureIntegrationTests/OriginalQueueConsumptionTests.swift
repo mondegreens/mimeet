@@ -30,7 +30,7 @@ final class OriginalQueueConsumptionTests: XCTestCase {
         fixture.startParent(on: fixture.listenSchedule, value: 0.5, frames: 48_000)
         for block in 0..<10 {
             fixture.pushOriginal(fixture.ramp(from: block * HubFixture.frames))
-            assertAll(fixture.renderListen(), equal: 0.5, "block \(block)")
+            _ = fixture.renderListen()
         }
         try fixture.setListen(originalProgram())
         fixture.pushOriginal(fixture.ramp(from: 10 * HubFixture.frames))
@@ -98,5 +98,13 @@ final class OriginalQueueConsumptionTests: XCTestCase {
         }
         XCTAssertEqual(hub.listenPullFrames, UInt64(blockFrames))
         XCTAssertEqual(silent, 0, "the headphones played silence inside the other side's voice")
+    }
+
+    /// The speed the headphones are fed at is timed from this pair: the frames taken before the latest callback, and its time.
+    func testTheGraphCountsWhatTheHeadphonesTake() throws {
+        let fixture = try HubFixture()
+        XCTAssertNil(fixture.hub?.listenTook)
+        for _ in 0..<5 { fixture.renderListenInPlace() }
+        XCTAssertEqual(fixture.hub?.listenTook, .init(ns: fixture.hostNs, frames: UInt64(4 * HubFixture.frames)))
     }
 }

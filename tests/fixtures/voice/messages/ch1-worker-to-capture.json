@@ -233,6 +233,84 @@
     }
    ]
   },
+  "hold_voice": {
+   "valid": [
+    {
+     "type": "hold_voice",
+     "lane": "speak",
+     "hold_ms": 1000
+    },
+    {
+     "type": "hold_voice",
+     "lane": "listen",
+     "hold_ms": 0
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field lane missing",
+     "message": {
+      "type": "hold_voice",
+      "hold_ms": 1000
+     }
+    },
+    {
+     "why": "hold_ms is below zero",
+     "message": {
+      "type": "hold_voice",
+      "lane": "speak",
+      "hold_ms": -54
+     }
+    },
+    {
+     "why": "hold_ms is not a whole number",
+     "message": {
+      "type": "hold_voice",
+      "lane": "speak",
+      "hold_ms": 10.5
+     }
+    }
+   ]
+  },
+  "lower_voice": {
+   "valid": [
+    {
+     "type": "lower_voice",
+     "lane": "listen",
+     "lower_ms": 4000
+    },
+    {
+     "type": "lower_voice",
+     "lane": "speak",
+     "lower_ms": 0
+    }
+   ],
+   "invalid": [
+    {
+     "why": "required field lane missing",
+     "message": {
+      "type": "lower_voice",
+      "lower_ms": 4000
+     }
+    },
+    {
+     "why": "lower_ms is negative",
+     "message": {
+      "type": "lower_voice",
+      "lane": "speak",
+      "lower_ms": -1
+     }
+    },
+    {
+     "why": "lower_ms is not a whole number",
+     "message": {
+      "type": "lower_voice",
+      "lane": "speak",
+      "lower_ms": 10.5
+     }
+    }
+   ]
+  },
   "lane_status": {
    "valid": [
     {

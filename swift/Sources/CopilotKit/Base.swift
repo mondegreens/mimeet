@@ -19,9 +19,10 @@ public enum Paths {
             try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
         }
-        excludeFromBackup(ring)
+        for d in [ring, run] { excludeFromBackup(d) }
     }
-    /// The ring files hold call audio; Time Machine must never copy them (NSURLIsExcludedFromBackupKey on the directory).
+    /// The ring files and a translated call's files in `run` hold what was said; Time Machine must never copy them
+    /// (NSURLIsExcludedFromBackupKey on the directory).
     public static func excludeFromBackup(_ path: String) {
         var u = URL(fileURLWithPath: path, isDirectory: true)
         var v = URLResourceValues(); v.isExcludedFromBackup = true

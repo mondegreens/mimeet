@@ -4,8 +4,9 @@
 import { randomUUID } from 'node:crypto';
 import { PROTOCOL_VERSION, type Reason, type VoiceLane } from './interfaces.ts';
 
-export type VoiceCommandName = 'voice_status' | 'voice_speak' | 'voice_listen' | 'voice_own' | 'voice_off' | 'voice_ptt' | 'voice_replay' | 'recording_stop';
-export type VoiceCommandArgs = { target?: string; lane?: VoiceLane; on?: boolean; interval_id?: string };
+export type VoiceCommandName = 'voice_status' | 'voice_speak' | 'voice_listen' | 'voice_own' | 'voice_off' | 'voice_ptt' | 'voice_live_volume'
+  | 'voice_replay' | 'recording_stop';
+export type VoiceCommandArgs = { target?: string; lane?: VoiceLane; on?: boolean; interval_id?: string; volume?: number };
 export type VoiceRequest = { cmd: VoiceCommandName; args: VoiceCommandArgs };
 export type CaptureIdentity = { call_id: string | null; capture_instance: string };
 export type QueuedControl = VoiceRequest & {
@@ -15,12 +16,14 @@ export type QueuedControl = VoiceRequest & {
 export type ControlResolution = { control: QueuedControl; ok: boolean; err: Reason | null; state_revision: number | null; value?: unknown };
 export type SubmitResult = { ok: true; control: QueuedControl; superseded: ControlResolution[] } | { ok: false; resolution: ControlResolution };
 
-const CALL_BOUND: ReadonlySet<VoiceCommandName> = new Set(['voice_speak', 'voice_listen', 'voice_own', 'voice_off', 'voice_ptt', 'voice_replay']);
+const CALL_BOUND: ReadonlySet<VoiceCommandName> = new Set(['voice_speak', 'voice_listen', 'voice_own', 'voice_off', 'voice_ptt', 'voice_live_volume',
+  'voice_replay']);
 
-/** Controls that act natively and are never dropped or expired while their call stands. Presses travel with releases so the two
- *  keep their order. */
+/** Controls that act natively and are never dropped or expired while their call stands. Presses travel with releases, and one
+ *  volume with the next, so they keep their order. */
 export function isPriority(request: VoiceRequest): boolean {
-  return request.cmd === 'voice_own' || request.cmd === 'voice_off' || request.cmd === 'voice_ptt' || request.cmd === 'recording_stop';
+  return request.cmd === 'voice_own' || request.cmd === 'voice_off' || request.cmd === 'voice_ptt'
+    || request.cmd === 'voice_live_volume' || request.cmd === 'recording_stop';
 }
 /** The lane whose target a control decides (one unsent target-class control per lane), null for the others. */
 export function laneDecided(request: VoiceRequest): VoiceLane | null {

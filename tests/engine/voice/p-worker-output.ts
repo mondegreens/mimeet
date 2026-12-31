@@ -217,6 +217,17 @@ describe('what the window reads about a lane', () => {
     assert.equal(keysOf(rig, 'context:').length, 1);
   }));
 
+  // catches: the title's words reach no recognizer, or push the names out of its limits
+  it('gives the recognizers the names first and then the words of the title, inside the same limits', () => withWorker({}, async (rig) => {
+    await startTranslating(rig);
+    const words = Array.from({ length: 120 }, (_, i) => `word-${String(i).padStart(3, '0')}`);
+    await rig.worker.sourceContext({ glossary: [{ term: 'Anna Berg' }], context: { participants: ['Anna Berg'], meeting_terms: words } });
+    const terms = rig.worker.keyterms() as string[];
+    assert.deepEqual(terms.slice(0, 2), ['Anna Berg', 'word-000']);
+    assert.ok(terms.length <= 100 && terms.join('').length <= 1000, `${terms.length} terms, ${terms.join('').length} characters`);
+    assert.deepEqual((rig.worker.sonioxContext() as { terms: string[] }).terms, terms);
+  }));
+
   // catches: the prepared meeting's goal is dropped on the way, so the standby recognizer hears the call without its subject
   it('gives the standby recognizer the meeting goal as general context', () => withWorker({}, async (rig) => {
     await startTranslating(rig);
@@ -250,11 +261,12 @@ describe('both directions keep going through long overlapping speech', () => {
 
 describe('no paid work runs beside the call\'s own phrases', () => {
   // catches: a background comparison or verification request is added to the worker
-  it('calls the translator only for the phrase being said, an admitted unit and its labels', () => {
+  // three `translate`: an admitted unit, the open phrase ahead of its end, and the last words of a phrase said clause by clause
+  it('calls the translator only for the phrase being said, in pieces or whole, an admitted unit and its labels', () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const source = fs.readFileSync(path.join(here, '../../../engine/src/voice/worker.ts'), 'utf8');
     const calls = [...source.matchAll(/this\.translator\.(\w+)\(/g)].map((m) => m[1]);
-    assert.deepEqual(calls.sort(), ['labels', 'translate', 'translate']);
+    assert.deepEqual(calls.sort(), ['labels', 'reply', 'translate', 'translate', 'translate']);
     assert.equal(/setInterval\([^)]*translat/.test(source), false);
   });
 });

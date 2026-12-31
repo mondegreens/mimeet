@@ -19,6 +19,8 @@ export type DialogueHttpOptions = {
   framesPerChar?: number;
   fragmentSizes?: number[];
   languages?: string[];
+  /** the voices the service has; any other is refused as the real one refuses it */
+  acceptVoices?: string[] | null;
   timeline?: string[];
 };
 
@@ -36,6 +38,9 @@ export type HttpRequestRecord = {
 
 type Verdict = { status: number; refusal: string | null; text: string; frames: number };
 
+/** The service's error body, in the shape the real one sends. */
+const refusalBody = (verdict: Verdict): string => JSON.stringify({ detail: { type: 'invalid_request', code: verdict.refusal, message: `refused: ${verdict.refusal}`, status: verdict.refusal } });
+
 export class DialogueHttpMock {
   readonly apiKey: string;
   readonly requests: HttpRequestRecord[] = [];
@@ -43,6 +48,7 @@ export class DialogueHttpMock {
   private readonly framesPerChar: number;
   private readonly fragmentSizes: number[];
   private readonly languages: string[] | null;
+  private readonly acceptVoices: string[] | null;
   private gate: Promise<void> | null = null;
   private openGate: (() => void) | null = null;
   private server: http.Server | null = null;
@@ -53,6 +59,7 @@ export class DialogueHttpMock {
     this.framesPerChar = options.framesPerChar ?? 480;
     this.fragmentSizes = options.fragmentSizes ?? ODD_FRAGMENT_SIZES;
     this.languages = options.languages ?? null;
+    this.acceptVoices = options.acceptVoices ?? null;
     this.timeline = options.timeline ?? [];
   }
 
@@ -99,6 +106,7 @@ export class DialogueHttpMock {
       const fields = input as Record<string, unknown>;
       for (const key of Object.keys(fields)) if (!HTTP_INPUT_FIELDS.includes(key)) return refuse(400, `input_field:${key}`);
       if (typeof fields.text !== 'string' || typeof fields.voice_id !== 'string') return refuse(400, 'input_values');
+      if (this.acceptVoices !== null && !this.acceptVoices.includes(fields.voice_id)) return refuse(400, 'voice_not_found');
       voices.add(fields.voice_id);
       characters += [...fields.text].length;
       text += fields.text;
@@ -144,7 +152,7 @@ export class DialogueHttpMock {
     const headers: Record<string, string> = {};
     new Headers(init?.headers).forEach((value, name) => { headers[name] = value; });
     const verdict = this.inspect(String(init?.method ?? 'GET'), url, headers, typeof init?.body === 'string' ? init.body : '');
-    if (verdict.status !== 200) return new Response(JSON.stringify({ detail: { status: verdict.refusal } }), { status: verdict.status });
+    if (verdict.status !== 200) return new Response(refusalBody(verdict), { status: verdict.status });
     return new Response(this.stream(verdict), { status: 200, headers: { 'content-type': 'audio/pcm' } });
   };
 
@@ -156,7 +164,7 @@ export class DialogueHttpMock {
         const headers: Record<string, string> = {};
         for (const [name, value] of Object.entries(req.headers)) if (typeof value === 'string') headers[name] = value;
         const verdict = this.inspect(req.method ?? 'GET', new URL(req.url ?? '/', 'http://127.0.0.1'), headers, Buffer.concat(parts).toString('utf8'));
-        if (verdict.status !== 200) { res.writeHead(verdict.status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ detail: { status: verdict.refusal } })); return; }
+        if (verdict.status !== 200) { res.writeHead(verdict.status, { 'content-type': 'application/json' }); res.end(refusalBody(verdict)); return; }
         res.writeHead(200, { 'content-type': 'audio/pcm' });
         void (async () => {
           for (const chunk of this.chunksFor(verdict)) {

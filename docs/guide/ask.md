@@ -2,7 +2,7 @@
 
 Ask answers questions about your meetings: during a call about that call and your earlier meetings, and on the Home page about all of them. A written answer needs an Anthropic key or a Pokee key ([Models](models.md)); with neither, Ask shows what it found.
 
-With a Pokee key, Isaac answers every question, in a call and on Home, and reads your meetings whole. Without one, Claude answers. Mimeet never switches between them on its own: if the service does not answer, Mimeet tries once more, then says why and shows what it found on your Mac.
+With a Pokee key, Isaac answers every question, in a call and on Home, and reads your meetings whole. Without one, Claude answers. Mimeet never switches between them on its own: if the service does not answer, Mimeet says why and shows what it found on your Mac.
 
 ## Ask during a call
 
@@ -37,7 +37,7 @@ Turn on Settings › General › **Keyboard shortcuts from any app**. Then, duri
 2. Hold ⌃⌥⌘Space and speak.
 3. Release the keys.
 
-A question goes to Ask, in any language. These short phrases, in English, are commands:
+A question goes to Ask. Your Mac reads what you say by itself, in the 25 European languages listed in [Models](models.md). These short phrases, in English, are commands:
 
 | Say | Mimeet |
 |---|---|

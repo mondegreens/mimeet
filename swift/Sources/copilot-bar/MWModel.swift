@@ -19,6 +19,8 @@ enum Screen: Hashable { case home, setup(String?), meeting(String) }   // setup(
     @Published var keyLines: [String] = []
     /// The keys voice translation needs are in (the engine's capability table): Home says once that it can be turned on
     @Published var voiceReady = false
+    /// A key for a service that writes down speech is in: the microphone buttons use it instead of the Mac's own dictation
+    @Published var speechReady = false
     /// keys saved during a call: the engine restarts to read them once the call has ended (MWSettings.swift saveAll)
     var restartEngineAfterCall = false
     @Published var captureState = "off"
@@ -71,7 +73,8 @@ enum Screen: Hashable { case home, setup(String?), meeting(String) }   // setup(
             DispatchQueue.global(qos: .utility).async { let miss = Keys.names.filter { !Keys.optional.contains($0) && !Keys.stored($0) }
                 DispatchQueue.main.async { MainActor.assumeIsolated { AppModel.shared.keysMissing = miss } } }
             Task { let r = await CLI.run(["capabilities"]); if r.code == 0 { keyLines = r.json["lines"] as? [String] ?? []
-                voiceReady = (r.json["items"] as? [[String: Any]] ?? []).contains { $0["feature"] as? String == "voice" && $0["on"] as? Bool == true } } }
+                let on = Set((r.json["items"] as? [[String: Any]] ?? []).filter { $0["on"] as? Bool == true }.compactMap { $0["feature"] as? String })
+                voiceReady = on.contains("voice"); speechReady = on.contains("speech_you") } }
         }
     }
     func keysChanged() { keysCheckedAt = .distantPast; refresh() }
@@ -249,7 +252,7 @@ enum Screen: Hashable { case home, setup(String?), meeting(String) }   // setup(
         await sm.prepare()
         if let dir = sm.dir {
             setups[dir] = sm; sayText = ""
-            sayNote = ([noTime ? "No time given: set for \(Fmt.dayTime(sm.s.start)). Correct it below, or press Start now when the call begins." : nil,
+            sayNote = ([noTime ? "No time given: set for \(Fmt.dayTime(sm.s.start)). Correct it below, or click Start Now when the call begins." : nil,
                         rest.isEmpty ? nil : "Not clear yet: \(rest.joined(separator: ", ")). Correct it below.",
                         (r.json["note"] as? String).flatMap { $0.isEmpty ? nil : $0 }] as [String?]).compactMap { $0 }.joined(separator: " ")
         } else { sayNote = sm.message.isEmpty ? "Could not prepare it." : sm.message }
@@ -320,19 +323,19 @@ enum Screen: Hashable { case home, setup(String?), meeting(String) }   // setup(
         Log.shared.event("window_start_now", ["into_live": false, "dir": sm.dir ?? ""])
         refresh(force: true)
         guard captureFresh else {
-            sm.message = "Saved, but the recorder is not running, so nothing can be recorded: quit and reopen Mimeet, then press Start Now again."
+            sm.message = "Saved, but the recorder is not running, so nothing can be recorded: quit and reopen Mimeet, then click Start Now again."
             return
         }
         askPermissionsIfNeeded()
         sm.message = ""
         // the engine takes the meeting whose start is now (matchBrief), so the call starts only after the meeting is saved above
         let ack: [String: Any]? = await withCheckedContinuation { k in capture.cmd("start_call", ["by": "window"], timeout: 8) { k.resume(returning: $0) } }
-        let ok = (ack?["ok"] as? Bool) ?? false
+        let ok = (ack?["ok"] as? Bool) ?? false && ack?["state"] as? String != "off"
         Log.shared.event("window_start_call", ["ok": ok, "call_id": ack?["call_id"] as? String ?? "", "started": ack?["started"] as? Bool ?? false])
         // success says nothing here: the window turns to the live meeting, which shows the recording;
         // only a failure is written, with what to do
-        sm.message = ok ? "" : "Could not start the recording: the recorder did not answer. Quit and reopen Mimeet, then press Start Now again."
-        if ok { MainWindow.shared.openForCall() }
+        sm.message = ok ? "" : "Could not start the recording. Quit and reopen Mimeet, then click Start Now again."
+        if ok { MainWindow.shared.show(quiet: true) }
     }
     // ---- predicted next steps ----
     /// A call running with no meeting of its own: the prepared meeting it most likely is, the nearest one within 12 hours (for example,
@@ -442,12 +445,18 @@ enum Screen: Hashable { case home, setup(String?), meeting(String) }   // setup(
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.liveSessionControlError = ok ? nil : Self.sessionControlError(err) } }
         }
     }
+    /// The call whose Stop Recording was clicked and not answered yet: a recorder that is reconnecting audio answers a moment later.
+    @Published var stoppingCallID: String?
     func endCopilotSession(expectedCallID: String) {
+        stoppingCallID = expectedCallID
         capture.cmd("end_call", ["by": "window", "expected_call_id": expectedCallID]) { [weak self] ack in
             let ok = (ack?["ok"] as? Bool) ?? false
             let err = ack?["err"] as? String
             Log.shared.event("window_end_copilot_session", ["ok": ok, "err": err ?? ""])
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.liveSessionControlError = ok ? nil : Self.sessionControlError(err) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                self?.liveSessionControlError = ok ? nil : Self.sessionControlError(err)
+                self?.stoppingCallID = nil
+            } }
         }
     }
     private static func sessionControlError(_ err: String?) -> String {

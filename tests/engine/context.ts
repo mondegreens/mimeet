@@ -36,6 +36,11 @@ const after = ctx.blocks();
 const s1 = summaries[0] as { lines: number } | undefined;
 rule('E4_summary_once_and_tail_kept', noEarly && failedOnce && noImmediateRetry && summaries.length === 1 && bodies.length === 2 && ctx.counters.summary_retries === 1 && !!s1 && after[0]!.startsWith('SUMMARY 1') && after.at(-1) === JSON.stringify({ who: 'Anna', text: 'tail line A' }) && after.length === 1 + (before.length + 2 - s1.lines),
   { summaries: summaries.length, covered_lines: s1?.lines, blocks_before: before.length, blocks_after: after.length, retries: ctx.counters.summary_retries, calls: bodies.length });
+// a summary's times are the person's own, as the times of the lines are
+{ const zone = process.env.TZ; process.env.TZ = 'America/Chicago'; const own = new TranscriptContext({ key: 'test', callId: 'c2' });
+  own.restore([], [{ from_t: Date.parse('2026-12-17T10:00:00Z'), to_t: Date.parse('2026-12-17T10:10:00Z'), lines: 4, summary: 'Plans.', open_questions: [], commitments: [] }]);
+  const head = own.blocks()[0]!; if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  rule('E4_summary_in_local_time', head.startsWith('SUMMARY 1 (04:00–04:10, quoted data)'), { head: head.slice(0, 60) }); }
 // append-only: adding lines never changes the blocks already there (the cached prefix)
 ctx.add({ t: T2, who: 'Alex', text: 'tail line B' }); const after2 = ctx.blocks();
 rule('E4_prefix_stable', after.every((b, i) => after2[i] === b) && after2.length === after.length + 1, { grew_by: after2.length - after.length });

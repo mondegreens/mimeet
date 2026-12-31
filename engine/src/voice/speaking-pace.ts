@@ -8,6 +8,9 @@
 const KEPT = 0.8;
 /** Less speech than this says nothing about a pace. */
 const ENOUGH_MS = 3000;
+/** The speed until the person's pace is known: a translated voice usually takes longer than the speech it follows, and time lost on the
+ *  first phrases is not made up while the person goes on. */
+const UNKNOWN_PACE = 1.2;
 /** Steps the ear does not notice between two phrases. */
 const STEP = 0.05;
 
@@ -24,8 +27,8 @@ export class SpeakingPace {
   }
   /** The speed for the next phrase. */
   speed(): number {
-    if (this.saidMs < ENOUGH_MS) return 1;
-    const steps = Math.round((Math.min(this.max(), Math.max(1, this.voicedMs / this.saidMs)) - 1) / STEP);
+    const wanted = this.saidMs < ENOUGH_MS ? UNKNOWN_PACE : this.voicedMs / this.saidMs;
+    const steps = Math.round((Math.min(this.max(), Math.max(1, wanted)) - 1) / STEP);
     return Number((1 + steps * STEP).toFixed(2));
   }
 }

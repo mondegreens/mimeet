@@ -1,7 +1,9 @@
 // The return-echo stage: our BlackHole output, played by the far end and picked up by their microphone, comes back in the call tap.
 // It is removed from the remote channel by a dedicated AEC3 instance whose reference is the waveform we actually emitted into
 // BlackHole (Own or translated speech, and silence), never what we meant to play. It runs only when the conference uplink is known
-// to be our BlackHole output; on any other route the remote channel passes through unchanged with the reason. Worker thread only.
+// to be our BlackHole output; on any other route the remote channel passes through unchanged with the reason. On that route the
+// channel is still left as it came until the canceller has shown that our voice does come back: where it does not, the canceller
+// removes nothing of ours and silences the other person whenever both speak. Worker thread only.
 import AVFoundation
 import CopilotKit
 import Foundation
@@ -104,6 +106,9 @@ final class ReturnEcho {
     /// Render frames given to the canceller per capture frame: AEC3 framing (render and capture interleaved one to one, one spare
     /// for clock drift), never a burst into its 100-frame render queue.
     static let renderFramesPerCapture = 2
+    /// Echo return loss enhancement from which our voice is taken to be coming back. Calls with no return stay at 0.2 to 0.4 dB;
+    /// a returned voice, even 25 dB down, passes 4 dB after some seconds of our speech and settles near 20.
+    static let returnHeardDb = 3.0
 
     let rate: Int
     let frameSize: Int
@@ -119,6 +124,7 @@ final class ReturnEcho {
     let routeGeneration: Int64
     private(set) var processedFrames: UInt64 = 0, bypassFrames: UInt64 = 0, renderFrames: UInt64 = 0, discontinuities: UInt64 = 0
     private var lastBypassReason = ""
+    private var arrived: [Int16]
     private let lock = NSLock()
     private var published: [String: Any] = [:]
 
@@ -129,6 +135,7 @@ final class ReturnEcho {
         self.rate = rate; frameSize = rate / 100; self.filters = filters
         self.eligible = eligible; routeReason = reason; self.routeGeneration = routeGeneration
         freshnessNs = timing.freshnessNs
+        arrived = [Int16](repeating: 0, count: rate / 100)
         reference = ReturnReferenceClock(rate: rate, ringSeconds: ringSeconds, discontinuityNs: timing.discontinuityNs)
     }
     deinit { if let stage { mc_return_aec_destroy(stage) } }
@@ -144,7 +151,7 @@ final class ReturnEcho {
     }
 
     /// Processes one 10 ms remote frame whose first sample originated at `originNs`, in place; returns false when it passed through
-    /// raw (with the reason kept for the diagnostics).
+    /// raw (with the reason kept for the diagnostics). The canceller learns from every frame, also from those passed through raw.
     @discardableResult func process(_ frame: UnsafeMutablePointer<Int16>, originNs: UInt64) -> Bool {
         guard eligible else { return bypass(routeReason) }
         let stale = reference.discard(emittedBefore: originNs > freshnessNs ? originNs - freshnessNs : 0)
@@ -157,7 +164,12 @@ final class ReturnEcho {
         }
         guard lastReferenceEpoch == stageEpoch, lastReferenceNs > 0, originNs >= lastReferenceNs,
               originNs - lastReferenceNs <= freshnessNs else { return bypass(VoiceReason.returnEchoBypassed("reference_not_current")) }
+        arrived.withUnsafeMutableBufferPointer { $0.baseAddress!.update(from: frame, count: frameSize) }
         guard mc_return_aec_capture(stage, frame, Int32(frameSize)) == 1 else { return bypass(VoiceReason.returnEchoBypassed("frame_size")) }
+        guard measures(of: stage).erle >= Self.returnHeardDb else {
+            arrived.withUnsafeBufferPointer { frame.update(from: $0.baseAddress!, count: frameSize) }
+            return bypass(VoiceReason.returnEchoBypassed("no_return_heard"))
+        }
         // the first processed frame, and the first after a bypass, change the mode the diagnostics show
         let modeChanged = processedFrames == 0 || !lastBypassReason.isEmpty
         processedFrames += 1; lastBypassReason = ""
@@ -172,13 +184,17 @@ final class ReturnEcho {
     }
     private func bypass(_ reason: String) -> Bool {
         bypassFrames += 1
-        if reason != lastBypassReason { lastBypassReason = reason; publish() }
+        if reason != lastBypassReason || bypassFrames % 100 == 0 { lastBypassReason = reason; publish() }
         return false
     }
-    private func publish() {
+    private func measures(of stage: OpaquePointer) -> (erl: Double, erle: Double, delay: Int32) {
         var erl = 0.0, erle = 0.0
         var delay: Int32 = 0
-        if let stage { mc_return_aec_metrics(stage, &erl, &erle, &delay) }
+        mc_return_aec_metrics(stage, &erl, &erle, &delay)
+        return (erl, erle, delay)
+    }
+    private func publish() {
+        let (erl, erle, delay) = stage.map(measures) ?? (0, 0, 0)
         let finite = { (x: Double) in x.isFinite ? (x * 10).rounded() / 10 : 0 }
         let values: [String: Any] = [
             "mode": lastBypassReason.isEmpty && eligible ? "normal_aec3" : "raw_passthrough",

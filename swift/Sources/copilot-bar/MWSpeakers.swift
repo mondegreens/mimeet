@@ -87,18 +87,27 @@ struct SpeakerRows: View {
     let choices: [String]
     /// Names said in the call so far (engine names_heard), offered beside the prepared people.
     var namesHeard: [String] = []
+    /// Several people at the person's microphone, and the call they are in (MWRoom).
+    var room = Room()
+    var callID = ""
     let send: ([String: Any]) -> Void
-    /// Muted on purpose: the colours mark who is who, they are not meant to be looked at.
-    static let colors: [Color] = ([.teal, .orange, .purple, .pink, .green, .brown, .indigo, .mint] as [Color]).map { $0.opacity(0.8) }
+    static var colors: [Color] { Look.people }
     var body: some View {
         // no bars for 2 s (recording off, a stalled engine): everyone reads as quiet instead of a frozen picture
         let stale = meters.lastAt.map { now.timeIntervalSince($0) > 2 } ?? true
         let unsure = stale ? [] : meters.remoteBars(for: nil)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 14) {
-                chip(Text("You"), color: .blue, bars: stale ? [] : meters.mic, help: "Your microphone").cov("live.speaker_you")
+                chip(Text(room.on ? "Microphone" : "You"), color: room.on ? .gray : Look.youChip, bars: stale ? [] : meters.mic, help: room.note.isEmpty ? "Your microphone" : room.note).cov("live.speaker_you")
+                if room.on {
+                    ForEach(room.people, id: \.self) { RoomVoiceMenu(room: room, voice: $0, callID: callID, names: nameOptions, send: send) }
+                    if !room.note.isEmpty { Text(room.note).font(.callout).foregroundStyle(TS.caution).cov("live.room_note", text: room.note) }
+                }
                 if meters.persons.isEmpty {
-                    chip(Text("Them"), color: .teal, bars: unsure, help: "The call's sound").cov("live.speaker_them")
+                    // nobody is on the other side of a meeting in one room
+                    if !room.on {
+                    chip(Text("Them"), color: Look.themChip, bars: unsure, help: "The call's sound").cov("live.speaker_them")
+                    }
                 } else {
                     ForEach(Array(meters.persons.enumerated()), id: \.element) { i, p in
                         let name = meters.names[p]
@@ -134,7 +143,6 @@ struct SpeakerRows: View {
     /// A small text entry for a name; nil when cancelled or empty.
     @MainActor static func askName(current: String) -> String? {
         let a = NSAlert()
-        WindowCapturePrivacy.configure(a.window)
         a.messageText = "Who is this?"
         a.informativeText = "Type the name. The same name on two voices makes them one person."
         let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
@@ -153,7 +161,7 @@ struct SpeakerRows: View {
         let level = talking ? recent.reduce(0, +) / Double(max(1, recent.count)) : 0
         return HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6)
-            name.font(.callout).foregroundStyle(talking ? Color.primary : Color.secondary).lineLimit(1)
+            name.font(Look.isMimeet ? .callout.weight(.semibold) : .callout).foregroundStyle(talking || Look.isMimeet ? Look.ink : Color.secondary).lineLimit(1)
             SpeakingBars(level: level, color: color).frame(width: 13, height: 12)
         }
         .help(help)

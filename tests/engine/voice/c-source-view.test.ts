@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { makeSpeechView, receiveInView, type SpeechViewHandle } from './fixtures/engine-shapes.ts';
-import { mainWritesLocalFinals } from '../../../engine/src/voice/source-view.ts';
+import { mainWritesLocalFinals, SpeechView } from '../../../engine/src/voice/source-view.ts';
+import { HeardScripts } from '../../../engine/src/voice/non-speech.ts';
 import { iface } from './fixtures/engine-shapes.ts';
 import { makeSourceRef } from './fixtures/pcm.ts';
 import { field, makeTempDir, removeDir } from './fixtures/wait.ts';
@@ -95,5 +96,17 @@ describe('local speech finals have one writer', () => {
     const view = handle.view as object;
     assert.equal(mainWritesLocalFinals([view, view]), false);
     assert.equal(mainWritesLocalFinals([view, {}]), true);
+  });
+});
+
+describe('the recognizer a translation asked for', () => {
+  // Failure a person meets: every line of a translated side is marked as written by the backup, as if something had failed.
+  // catches: only the saved recognizer counts as the side's own
+  it('carries the side as its own, and as the backup when nothing asked for it', () => {
+    const view = new SpeechView({ channel: 'remote', callId: 'call-1', preferred: 'elevenlabs', scripts: new HeardScripts() }, { sourceMap: null, position: 0 } as never, handle.store as never);
+    view.chose('soniox', true); view.recovered('soniox');
+    assert.equal(view.router.active, 'primary');
+    view.chose('soniox', false); view.recovered('soniox');
+    assert.equal(view.router.active, 'standby');
   });
 });

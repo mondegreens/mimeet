@@ -52,6 +52,16 @@ export type AnthropicOptions = {
 
 type CallOptions = { totalMs?: number; signal?: AbortSignal; onText?: (delta: string) => void };
 
+/** Prompt caching as documented (platform.claude.com, Prompt caching): a prefix is written at a marked block and nowhere else; a later
+ *  request reads the longest prefix written at one of the 20 blocks up to its own mark; shorter prefixes than this are not kept. */
+const CACHE = { marks: 4, lookback: 20, min_tokens: 512, characters_per_token: 4 };
+type Block = { text: string; marked: boolean };
+function blocksOf(request: Record<string, unknown>): Block[] {
+  const own = (content: unknown): Block[] => (typeof content === 'string' ? [{ text: content, marked: false }]
+    : ((content as Record<string, unknown>[] | undefined) ?? []).map((b) => ({ text: String(b.text ?? ''), marked: b.cache_control !== undefined })));
+  return [...own(request.system), ...((request.messages as Record<string, unknown>[] | undefined) ?? []).flatMap((m) => own(m.content))];
+}
+
 const SOURCE_KEYS = ['source', 'source_text', 'current_source', 'current', 'text'];
 const LABELED_DELIMITERS: Record<string, string> = { '[': 'open bracket', ']': 'close bracket', '<': 'less than', '>': 'greater than', '{': 'open brace', '}': 'close brace', '/': 'slash' };
 
@@ -64,6 +74,9 @@ export function validateRequest(request: Record<string, unknown>): string | null
   if (!Array.isArray(messages) || messages.length === 0) return 'messages_required';
   const last = messages[messages.length - 1] as Record<string, unknown>;
   if (last.role !== 'user') return 'assistant_prefill_rejected';
+  const blocks = blocksOf(request);
+  if (blocks.filter((b) => b.marked).length > CACHE.marks) return 'too_many_cache_breakpoints';
+  if (blocks.some((b) => b.text === '')) return 'empty_text_block';
   for (const name of SAMPLING_FIELDS) if (name in request) return `${name}_rejected`;
   const output = request.output_config as Record<string, unknown> | undefined;
   const effort = output?.effort;
@@ -128,6 +141,7 @@ export class AnthropicMock {
   private readonly script: (call: AnthropicCall) => AnthropicReply | Promise<AnthropicReply>;
   private readonly usageOf: ((call: AnthropicCall, text: string) => Partial<Usage>) | null;
   private readonly holds: { match: (call: AnthropicCall) => boolean; promise: Promise<void> }[] = [];
+  private readonly cached = new Set<string>();
   private readonly chunkChars: number;
   private readonly chunkMs: number;
   private server: http.Server | null = null;
@@ -190,8 +204,20 @@ export class AnthropicMock {
     return call;
   }
 
+  /** The prompt's tokens as the service bills them: read from the cache, written to it, or neither. */
+  private promptTokens(request: Record<string, unknown>): Omit<Usage, 'output_tokens'> {
+    const settings = JSON.stringify([request.model, request.thinking, request.output_config]), blocks = blocksOf(request);
+    const upTo = (n: number): string => settings + blocks.slice(0, n).map((b) => b.text).join('\u0000');
+    const tokens = (n: number): number => Math.ceil(blocks.slice(0, n).reduce((sum, b) => sum + b.text.length, 0) / CACHE.characters_per_token);
+    const marks = blocks.flatMap((b, i) => (b.marked && tokens(i + 1) >= CACHE.min_tokens ? [i + 1] : []));
+    let read = 0;
+    for (const mark of marks) for (let n = mark; n > Math.max(0, mark - CACHE.lookback); n--) if (this.cached.has(upTo(n))) { read = Math.max(read, n); break; }
+    for (const mark of marks) this.cached.add(upTo(mark));
+    const written = Math.max(read, marks.at(-1) ?? 0);
+    return { cache_read_input_tokens: tokens(read), cache_creation_input_tokens: tokens(written) - tokens(read), input_tokens: tokens(blocks.length) - tokens(written) };
+  }
   private usageFor(call: AnthropicCall, text: string): Usage {
-    const base: Usage = { input_tokens: 120 + Math.ceil(call.userText.length / 4), output_tokens: 10 + Math.ceil(text.length / 4), cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+    const base: Usage = { ...this.promptTokens(call.request), output_tokens: 10 + Math.ceil(text.length / 4) };
     return { ...base, ...(this.usageOf === null ? {} : this.usageOf(call, text)) };
   }
 

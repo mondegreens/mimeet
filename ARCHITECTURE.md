@@ -54,8 +54,8 @@ every change). The first launch installs the four agents itself (`SelfInstall.sw
 
 ## One call
 
-1. Each side's speech goes to one service at a time: ElevenLabs first, Soniox when ElevenLabs stops returning words or does not list a
-   language the call uses, and the on-device model when neither can (`voice/source-resolver.ts` chooses, `voice/source-owner.ts` runs
+1. Each side's speech goes to one service at a time: ElevenLabs first; Soniox while that side is translated aloud, or when ElevenLabs
+   stops returning words or does not list a language the call uses; and the on-device model when neither can (`voice/source-resolver.ts` chooses, `voice/source-owner.ts` runs
    the session). Deepgram can carry the microphone when the settings name it. A long session is renewed at a pause; every sample
    belongs to exactly one session, so no word is lost or doubled.
 2. Every final line goes to `tiers/context.ts`: the recent lines stay raw, each finished
@@ -63,9 +63,10 @@ every change). The first launch installs the four agents itself (`SelfInstall.sw
 3. A question typed or spoken during the call (`tiers/ask.ts`) is answered from, in this order, the call itself, the files added to
    this meeting, and earlier meetings. Isaac answers when there is a Pokee key, Claude Sonnet otherwise. Files are indexed on the Mac
    (`stores/materials.ts`: paragraph-aware chunks, SQLite FTS5 and e5 vectors, fused by reciprocal rank).
-4. Voice translation is opt-in (`voice/`). Each phrase is translated once its speaker has finished it (Claude Sonnet) and spoken by
-   ElevenLabs: Listen as into your headphones, Speak as into a virtual microphone that the call app uses. Phrases play in order; the
-   voice keeps the speaker's own pace and never hurries to catch up.
+4. Voice translation is opt-in (`voice/`). With a Soniox key a phrase is translated while it is being said,
+   otherwise once its speaker has finished it (Claude Sonnet). ElevenLabs speaks it: Listen as into your headphones, Speak as into a
+   virtual microphone that the call app uses. Phrases play in order; the voice keeps the speaker's own pace, at most 1.2 times its
+   usual speed.
 5. After the call, a durable job (`after/after.ts`) writes the notes (Claude Opus): summary, decisions, who promised what
    and by when, open items. It survives restarts and retries with back-off.
 

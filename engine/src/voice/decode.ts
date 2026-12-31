@@ -171,6 +171,8 @@ const WORKER_TO_CAPTURE: Record<string, Check> = {
   parent_end: record({ parent_key: parentKey, final_frame_count: count, generation: oneOf('complete', 'failed') }, { reason: reasonText }),
   cancel_status: record({ request_id: text, parent_key: parentKey, reason: reasonText }),
   cancel_lane: record({ lane, target_generation: count, reason: reasonText, cancelled_parents: list(parentKey) }),
+  hold_voice: record({ lane, hold_ms: count }),
+  lower_voice: record({ lane, lower_ms: count }),
   lane_status: laneStatus,
   lane_fault: record({ lane, reason: reasonText }, { unit_ids: list(text), interval: range }),
   pcm_checkpoint_ack: record({ parent_key: parentKey, durable_through: count }),
@@ -194,7 +196,7 @@ const MAIN_TO_WORKER: Record<string, Check> = {
   consumer_ack: record({ cursor: count }),
   source_context: record({
     glossary: list(record({ term: text }, { script: text, note: str }), GLOSSARY_TERMS),
-    context: record({ participants: list(str), meeting_terms: list(str) }, { goal: str }),
+    context: record({ participants: list(str), meeting_terms: list(text, GLOSSARY_TERMS) }, { goal: str }),
   }),
   keys_reply: record({ request_id: text, keys: record({}, { elevenlabs: str, soniox: str, deepgram: str, anthropic: str }) }),
 };
@@ -253,11 +255,11 @@ const sourceEvent: Check = (v, p) => {
   SOURCE_EVENTS[(v as { kind: string }).kind]!(v, `${p}.${(v as { kind: string }).kind}`);
 };
 const voiceEvent: Check = (v, p) => {
-  record({ type: oneOf('partial', 'translation_done', 'translation_unresolved', 'synthesis_started', 'first_pcm', 'parent_complete', 'unit_timing', 'replayed',
+  record({ type: oneOf('partial', 'translation_done', 'translation_unresolved', 'synthesis_started', 'first_pcm', 'parent_complete', 'unit_timing', 'replayed', 'notice',
     'playback_fenced', 'lane_backlog', 'recovery_uncertain', 'source_health') })(v, p);
   if ((v as { type: string }).type === 'partial') record({ source_kind: sourceKind, text: str, language: nullable(text) })(v, p);
   if ((v as { type: string }).type === 'source_health') {
-    record({ source_kind: sourceKind, reason: oneOf('session_ready', 'session_failed'), provider: oneOf('elevenlabs', 'soniox', 'deepgram', 'local') }, { detail: reasonText })(v, p);
+    record({ source_kind: sourceKind, reason: oneOf('session_opening', 'session_ready', 'session_failed'), provider: oneOf('elevenlabs', 'soniox', 'deepgram', 'local') }, { detail: reasonText, chosen: bool })(v, p);
   }
 };
 const WORKER_TO_MAIN: Record<string, Check> = {

@@ -1,12 +1,45 @@
 // A clock bridge between two audio devices: a fixed nominal rate conversion, then AVAudioUnitVarispeed in its own manually rendered
 // AVAudioEngine graph (no hardware node), filling a preallocated queue that the destination device's render callback consumes. The
 // destination is the clock master; a slow controller follows the measured ratio of the two clocks and the FIFO level. Nothing is
-// deleted, overwritten or reset to hide drift. Used for the call original (tap → headphones) and for Own (microphone → BlackHole),
+// deleted, overwritten or reset to hide drift; only after a wait for the devices may the owner leave out silence (`LiveCatchUp`). Used for the call original (tap → headphones) and for Own (microphone → BlackHole),
 // each with its own state. Worker thread only.
 import AVFoundation
 import CAtomics
 import CopilotKit
 import Foundation
+
+/// Brings the live voice back into step after it had to wait: while the sound is opened again in a call, what the call says meanwhile is
+/// kept, and played as it comes it would stay seconds late for minutes, since the bridge plays only a hundredth faster. Silence is left
+/// out until the voice is in step again; no sound of speech ever is, and every pause stays long enough to be heard as one.
+struct LiveCatchUp {
+    /// The voice is behind from here on: the time a device gives its sound may itself be off by some tens of milliseconds, and a voice that
+    /// only looks late must keep its pauses.
+    static let behindMs = 300.0
+    /// A voice this little behind is in step again: the blocks of the devices move the level by less.
+    static let inStepMs = 150.0
+    static let keptPauseMs = 200.0
+    /// Quiet is far below the loudest sound of late, or next to nothing: a call's own noise differs from call to call.
+    static let quietShare: Float = 0.02, nothing: Float = 0.002
+    /// The loudest sound fades from memory by half in about this long.
+    static let forgetsMs = 5_000.0
+    private var loudest: Float = 0, quietMs = 0.0
+    private(set) var leftOutMs = 0.0, catching = false
+
+    /// Whether this block of the live voice is left out; every block is told of, in order.
+    mutating func leavesOut(_ pcm: UnsafePointer<Float>, count: Int, rate: Double, behindMs: Double) -> Bool {
+        guard count > 0, rate > 0 else { return false }
+        let ms = Double(count) / rate * 1000
+        var peak: Float = 0
+        for i in 0..<count { peak = max(peak, abs(pcm[i])) }
+        loudest = max(peak, loudest * Float(pow(0.5, ms / Self.forgetsMs)))
+        guard peak <= max(Self.nothing, loudest * Self.quietShare) else { quietMs = 0; return false }
+        quietMs += ms
+        catching = behindMs > (catching ? Self.inStepMs : Self.behindMs)
+        guard catching, quietMs > Self.keptPauseMs else { return false }
+        leftOutMs += ms
+        return true
+    }
+}
 
 final class ClockBridge {
     struct Config {
@@ -17,10 +50,15 @@ final class ClockBridge {
         var leadMs: Double
         var fifoMs: Double
         var reserveMs: Double
-        var anomalyLow = 0.995
-        var anomalyHigh = 1.005
-        var maxCorrection = 0.001
-        var maxSlew = 0.0001
+        /// Two sound cards differ by a few hundredths of a per cent, but Bluetooth headphones on real calls took the sound up to 1.5 % slower
+        /// or faster than it came. Further apart than this, one side paused.
+        var anomalyLow = 0.98
+        var anomalyHigh = 1.02
+        /// How far the rate may leave the measured ratio to bring the level back: enough to catch up half a second within a minute. A
+        /// voice a hundredth higher is not heard as another voice.
+        var maxCorrection = 0.01
+        /// The change of the rate in one update: slower, the correction would still pull after the level is right, and empty the queue.
+        var maxSlew = 0.0005
         var updateNs: UInt64 = 250_000_000
         /// The longest stretch the two clocks are compared over: the edges are seen a few milliseconds late, which over 20 s is less
         /// than the difference between two real clocks.
@@ -71,6 +109,8 @@ final class ClockBridge {
     private var arriving = 0, arrivals: [Int] = [], blockFrames = 0
     private var health = (startNs: UInt64(0), input: UInt64(0), underrun: UInt64(0), shortSeconds: 0)
     private(set) var overflowing = false
+    private static let overflowLogNs: UInt64 = 10_000_000_000
+    private var overflowLoggedNs: UInt64 = 0
     private var diagnostics: Diagnostics
 
     /// Throws when the graph cannot be prepared (the caller reports `vpio_failed` or `route_changed`).
@@ -162,6 +202,14 @@ final class ClockBridge {
         if accepted < converted.count { carry.append(contentsOf: converted[accepted...]); overflow(true); return false }
         return true
     }
+    /// Input the caller leaves out on purpose: it arrived all the same, and left uncounted it would make the source's clock look slow.
+    func leftOut(_ count: Int) { inputFrames += UInt64(count) }
+    /// How much more than its lead the bridge holds, in milliseconds of sound.
+    var aheadMs: Double {
+        var status = mc_voice_pcm_status_t()
+        mc_voice_pcm_status(queue, &status)
+        return (Double(fifoCount + carry.count) + Double(status.buffered_frames) - heldFrames) / config.outputRate * 1000
+    }
     /// Keeps the destination queue filled to lead plus one render chunk; adjusts the rate every update interval.
     func pump(now: UInt64) {
         if !carry.isEmpty { retryCarry() }
@@ -250,7 +298,14 @@ final class ClockBridge {
         if carry.isEmpty { overflow(false) }
     }
     private func overflow(_ on: Bool) {
-        if on && !overflowing { diagnostics.overflowEpisodes += 1; Log.shared.event("voice_bridge_overflow", ["bridge": name]) }
+        if on && !overflowing {
+            diagnostics.overflowEpisodes += 1
+            // a full queue comes back with every block: a line for each would push everything else out of the log
+            if overflowLoggedNs == 0 || HostClock.since(overflowLoggedNs) > Self.overflowLogNs {
+                overflowLoggedNs = HostClock.ns()
+                Log.shared.event("voice_bridge_overflow", ["bridge": name, "episodes": diagnostics.overflowEpisodes])
+            }
+        }
         overflowing = on
     }
     private func observeHealth(now: UInt64) {

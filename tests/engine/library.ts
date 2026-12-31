@@ -253,11 +253,13 @@ try {
     const named = (t: string) => /Priya: Hi everyone/.test(t) && /Tom: How many testers/.test(t) && /Them: Can we keep/.test(t) && /Dana: The sign in/.test(t) && !/Remote|speaker_/.test(t);
     check('L19', 'a line whose speaker came after it was saved carries that person\'s name, on Home and in the meeting read whole', named(home) && named(whole), { home, whole }); }
 
-  // an evening call in a place behind UTC is stored under tomorrow's date there
+  // an evening call in a place behind UTC is stored under tomorrow's date and time there
   { const zone = process.env.TZ; process.env.TZ = 'America/Chicago';
     const dir = path.join(root, 'evening'); wj(path.join(dir, 'call.json'), { started_at: '2026-12-23T01:17:00Z' });
-    const day = readMeeting(dir).date; if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
-    check('L18', "a meeting's day is the day where the person is", day === '2026-12-22', day); }
+    fs.mkdirSync(path.join(dir, 'live')); fs.writeFileSync(path.join(dir, 'live', 'transcript.jsonl'), JSON.stringify({ kind: 'final', used: true, t_ms: Date.parse('2026-12-23T01:18:05Z'), who: 'Dana', channel: 'remote', text: 'Shall we start?' }) + '\n');
+    const day = readMeeting(dir).date, whole = meetingText(dir); if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+    check('L18', "a meeting's day is the day where the person is", day === '2026-12-22', day);
+    check('L20', 'the lines of a meeting read whole carry the time where the person is', whole.includes('\n19:18:05 Dana: Shall we start?'), whole); }
   // L8: the command the Home box runs, in its own $MC (no models there: no embedder), with an empty keychain
   const mc = path.join(root, 'mc'); fs.mkdirSync(mc); fs.writeFileSync(path.join(mc, 'config.json'), JSON.stringify({ paths: { meetings } }));
   const MAIN = path.resolve(import.meta.dirname, '../../engine/src/main.ts');

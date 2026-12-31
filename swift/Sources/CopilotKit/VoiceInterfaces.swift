@@ -897,6 +897,26 @@ public struct CancelLane: Codable, Sendable {
     public var reason: String
     public var cancelledParents: [ParentKey]
 }
+/// The lane's voice stops at the next gap between words and goes on by itself after `holdMs`, or later when it is held again; 0 lets it go on at once.
+public struct HoldVoice: Codable, Sendable {
+    public var lane: VoiceLane
+    public var holdMs: Int64
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lane = try c.decode(VoiceLane.self, forKey: .lane); holdMs = try c.decode(Int64.self, forKey: .holdMs)
+        guard holdMs >= 0 else { throw DecodingError.dataCorruptedError(forKey: .holdMs, in: c, debugDescription: "hold_ms must not be negative") }
+    }
+}
+/// The lane's voice sounds quieter for `lowerMs`, then as before; 0 brings it back at once.
+public struct LowerVoice: Codable, Sendable {
+    public var lane: VoiceLane
+    public var lowerMs: Int64
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lane = try c.decode(VoiceLane.self, forKey: .lane); lowerMs = try c.decode(Int64.self, forKey: .lowerMs)
+        guard lowerMs >= 0 else { throw DecodingError.dataCorruptedError(forKey: .lowerMs, in: c, debugDescription: "lower_ms must not be negative") }
+    }
+}
 public struct LaneStatus: Codable, Sendable {
     public var lane: VoiceLane
     public var backlog: LaneBacklog
@@ -960,17 +980,19 @@ public struct SourcePinResult: Codable, Sendable {
 
 public enum VoiceControlCommand: String, Codable, Sendable {
     case voiceStatus = "voice_status", voiceSpeak = "voice_speak", voiceListen = "voice_listen", voiceOwn = "voice_own",
-         voiceOff = "voice_off", voicePtt = "voice_ptt", voiceReplay = "voice_replay", recordingStop = "recording_stop"
+         voiceOff = "voice_off", voicePtt = "voice_ptt", voiceLiveVolume = "voice_live_volume",
+         voiceReplay = "voice_replay", recordingStop = "recording_stop"
     /// Controls that act natively and are never dropped while the worker or the engine is away.
-    public var isPriority: Bool { [.voiceOwn, .voiceOff, .voicePtt, .recordingStop].contains(self) }
+    public var isPriority: Bool { [.voiceOwn, .voiceOff, .voicePtt, .voiceLiveVolume, .recordingStop].contains(self) }
 }
 public struct VoiceControlArgs: Codable, Sendable {
     public var target: String?
     public var lane: VoiceLane?
     public var on: Bool?
     public var intervalId: String?
-    public init(target: String? = nil, lane: VoiceLane? = nil, on: Bool? = nil, intervalId: String? = nil) {
-        self.target = target; self.lane = lane; self.on = on; self.intervalId = intervalId
+    public var volume: Double?
+    public init(target: String? = nil, lane: VoiceLane? = nil, on: Bool? = nil, intervalId: String? = nil, volume: Double? = nil) {
+        self.target = target; self.lane = lane; self.on = on; self.intervalId = intervalId; self.volume = volume
     }
 }
 public struct VoiceControlCmd: Codable, Sendable {
@@ -1198,7 +1220,7 @@ public enum VoiceReason: String, Codable, CaseIterable, Sendable {
          headphonesNeeded = "headphones_needed", callAppUnknown = "call_app_unknown",
          tapFailed = "tap_failed", unmuteFailed = "unmute_failed", receiptOutboxFull = "receipt_outbox_full",
          effectUnderrun = "effect_underrun", configValueInvalid = "config_value_invalid"
-    case prepareSuperseded = "prepare_superseded", prepareTimeout = "prepare_timeout", targetUnsupported = "target_unsupported",
+    case alreadyInTarget = "already_in_target", prepareSuperseded = "prepare_superseded", prepareTimeout = "prepare_timeout", targetUnsupported = "target_unsupported",
          controlExpired = "control_expired", captureUnavailable = "capture_unavailable", replayUnavailable = "replay_unavailable"
 
     public static func recognizerRefused(_ vendorErrorType: String) -> String { "recognizer_refused:\(vendorErrorType)" }
@@ -1238,6 +1260,10 @@ public struct CaptureVoiceTunables: Sendable {
     public var aecFilters = 64
     public var speed: Double = 1.0
     public var blackHoleUID = "BlackHole2ch_UID"
+    /// How loud the live voice is under its translation until the person chooses: a fifth of itself while the translation pauses.
+    public static let liveVolume = 0.45
+    /// The person's own voice under Speak as, and the other side's under Listen as: from 0, silence, to 1.
+    public var ownVolume = liveVolume, originalVolume = liveVolume
     public var headphonesUID: String?
     public var micUID: String?
     public var callSource = "auto"
@@ -1307,6 +1333,10 @@ public struct CaptureVoiceTunables: Sendable {
         aecReferenceRingSeconds = number("aec.reference_ring_s", aecReferenceRingSeconds, 1, 60)
         aecFilters = Int(integer("aec.filters", Int64(aecFilters), 1, 5000))
         speed = number("voice_out.speed", speed, 0.7, 1.2)
+        originalVolume = number("voice_out.original_volume", originalVolume, 0, 1)
+        // a volume that cannot be read may be a "no", so it keeps the person's own voice back
+        ownVolume = number("voice_out.own_volume", ownVolume, 0, 1)
+        if issues.contains("voice_out.own_volume") { ownVolume = 0 }
         blackHoleUID = text("voice_out.device") ?? blackHoleUID
         headphonesUID = text("voice_out.headphones_uid")
         micUID = text("voice_out.mic_uid")

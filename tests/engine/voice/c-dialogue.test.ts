@@ -65,6 +65,15 @@ describe('a context speaks with exactly the documented message sequence', () => 
     assert.equal(connection.headers['xi-api-key'], 'test-elevenlabs-key');
   });
 
+  it('has the service write numbers out as words, or the voice says other numbers than the text', async () => {
+    const f = await dialogue();
+    const context = await openContext(f, 'p1', 'That is 352, plus 17 for the tickets.');
+    await context.end();
+    await probe(context).done();
+    assert.equal(f.server.mock.connections[0].query.get('apply_text_normalization'), 'on');
+    assert.deepEqual(f.server.mock.refusals, []);
+  });
+
   it('opens no context before it has text and never sends an empty first message', async () => {
     const f = await dialogue();
     assert.equal(f.server.mock.connections.length, 0);
@@ -224,6 +233,15 @@ describe('a service error fails every context on the connection with a precise r
     for (const done of [doneFirst, doneSecond]) assert.match(String(done.failed), /^synthesis_refused:|^synthesis_protocol_error$/);
     await waitFor(() => f.faults.length >= 1, 4000, 'a socket fault');
     assert.match(f.faults[0], /synthesis_refused|synthesis_protocol_error/);
+  });
+
+  // catches: the reason carries the socket's close number, so the person is sent to check a key that is right
+  it('names a voice the service no longer has, on both routes', async () => {
+    const f = await dialogue({ mock: { acceptVoices: ['another-voice'] } });
+    const context = await openContext(f, 'p1', 'Hello.');
+    assert.equal((await probe(context).done()).failed, 'synthesis_refused:voice_not_found');
+    const h = await http({ mock: { acceptVoices: ['another-voice'] } });
+    assert.equal((await (await runHttp(h, 'Hello.')).done()).failed, 'synthesis_refused:voice_not_found');
   });
 
   it('keeps the audio delivered before the failure', async () => {

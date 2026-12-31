@@ -44,10 +44,14 @@ final class VoiceSession {
     let callId: String
     let captureInstance: String
     let tunables: CaptureVoiceTunables
+    /// Whether the others hear the person's own voice under Speak as: the setting, until the person turns it the other way in the call.
+    private var ownVolume: Double, originalVolume: Double
     private let mc = Paths.mc
     private let statePath: String
     private(set) var playback: VoicePlayback?
     private var link: VoiceWorkerLink?
+    /// The worker is gone and nothing of this session writes to the call's folder.
+    var isFinished: Bool { link == nil }
     private var outbox: VoiceReceiptOutbox
     private var lanes: PerLaneBox
     private var listenSelector = ListenSelectorMachine()
@@ -97,6 +101,12 @@ final class VoiceSession {
     private var originalSPSC: OpaquePointer?
     private var routeGeneration: Int64 = 0
     private var graphRetry = GraphRetry()
+    private var headphonePace = HeadphonePace()
+    private var routePace = RebuildPace()
+    private var silentMicrophone = SilentMicrophone()
+    /// Set while the sources open again because of a silent microphone: the graph on the same devices is not kept then.
+    private var opensGraphAgain = false
+    private var routeChangeDueNs: UInt64?
     private var echoSinceNs: UInt64?
     /// Listen waits this long for an output that does not echo before it is switched off and says why.
     private static let echoWaitNs: UInt64 = 10_000_000_000
@@ -105,6 +115,7 @@ final class VoiceSession {
     private var originalScratch = [Float](repeating: 0, count: 96_000)
     private var referenceScratch = [Float](repeating: 0, count: 96_000)
     private var ownHeld = false, originalHeld = false
+    private var liveCatchUp = LiveCatchUp(), leftOutToldMs = 0.0
     /// The microphone's source is fed by capture's own mic pipe while the voice graph's processed input does not feed it.
     private var micFromPipe = false
     private var micPipeStarting = false
@@ -130,6 +141,7 @@ final class VoiceSession {
         self.capture = capture; self.callId = callId; captureInstance = capture.captureInstance
         let config = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: Paths.mc + "/config.json")))) as? [String: Any] ?? [:]
         tunables = CaptureVoiceTunables(config: config)
+        ownVolume = tunables.ownVolume; originalVolume = tunables.originalVolume
         guard let gate = mc_voice_gate_create() else { throw VoiceWireError(VoiceReason.captureUnavailable.rawValue, "command gate") }
         pipeGate = gate
         statePath = VoicePaths.voiceState(Paths.mc, callId)
@@ -203,16 +215,17 @@ final class VoiceSession {
     /// one keeps the graph and its playback; any change fences the old output, reads back the new devices and formats, and resumes
     /// known PCM on the new route.
     func prepareAudio(appMicUID: String?, appOutputUID: String?) {
-        uplinkObservation = VoiceRouteResolver.uplink(appMicUID: appMicUID, blackHoleUID: tunables.blackHoleUID)
+        uplinkObservation = VoiceRouteResolver.uplink(
+            appMicUID: appMicUID, blackHoleUID: VoiceRouteResolver.virtualMicUID(tunables: tunables, appMicUID: appMicUID))
         guard let next = currentRoute(appMicUID: appMicUID, appOutputUID: appOutputUID) else {
             headphonesState = .unknown; noteFault(.listen, VoiceReason.deviceLost.rawValue); updateUplink(); return
         }
-        if let hub, hub.running, route == next { updateUplink(); return }
+        if let hub, hub.running, route == next, !opensGraphAgain { updateUplink(); return }
         rebuildGraph(next)
     }
     private func rebuildGraph(_ next: VoiceRoute) {
         let old = route
-        if old != next { graphRetry = GraphRetry() }
+        if old != next { graphRetry = GraphRetry(); headphonePace = HeadphonePace() }
         route = next
         routeGeneration += 1
         for lane in VoiceLane.allCases { lanes[lane].faults.over(Self.graphFaults) }
@@ -267,11 +280,13 @@ final class VoiceSession {
         }
         hub.setListenProgram(tapOwnsOriginal ? listenSelector.program : .silent)
         hub.setSpeakProgram(arbiter.program)
+        hub.setLiveVolume(.speak, ownVolume); hub.setLiveVolume(.listen, originalVolume)
         if let held = talkKey.held { _ = mc_voice_gate_begin(hub.commandGate, UInt64(held.commandGeneration), held.startHostNs.value) }
         let started = hub.start()
         if started != noErr { noteFault(.listen, VoiceReason.vpioFailed.rawValue) }
         if hub.blackHoleRate > 0, hub.startBlackHole() != noErr { noteFault(.speak, VoiceReason.uplinkUnavailable.rawValue) }
         startMicSource(hub)
+        capture.microphoneOpenedNs = HostClock.ns()
         updateUplink()
         persist()
         let capturedEvents = events
@@ -438,6 +453,11 @@ final class VoiceSession {
 
     // MARK: worker thread (worker lock held)
 
+    /// One block of the call's own sound for the headphones, `waitedMs` after it was heard; false when the bridge is full.
+    static func feed(_ bridge: ClockBridge, _ pcm: UnsafePointer<Float>, count: Int, waitedMs: Double, catchUp: inout LiveCatchUp) -> Bool {
+        if catchUp.leavesOut(pcm, count: count, rate: bridge.config.inputRate, behindMs: waitedMs + bridge.aheadMs) { bridge.leftOut(count); return true }
+        return bridge.write(pcm, count: count)
+    }
     /// Moves audio between the callbacks' queues, the sources, the bridges and the return-echo reference, and pumps playback.
     func pumpWorker() {
         let now = HostClock.ns()
@@ -472,8 +492,15 @@ final class VoiceSession {
         if let original = originalBridge, let queue = originalSPSC {
             originalHeld = original.holdsRemainder
             while !originalHeld, originalScratch.withUnsafeMutableBufferPointer({ mc_spsc_pop(queue, $0.baseAddress, $0.count, &chunk) }) == 1 {
-                let frames = Int(chunk.frames)
-                originalHeld = !originalScratch.withUnsafeBufferPointer { original.write($0.baseAddress!, count: frames) }
+                let frames = Int(chunk.frames), waitedNs = HostClock.since(HostClock.ticksToNs(chunk.host_time))
+                originalHeld = !originalScratch.withUnsafeBufferPointer {
+                    Self.feed(original, $0.baseAddress!, count: frames, waitedMs: Double(waitedNs) / 1e6, catchUp: &liveCatchUp)
+                }
+            }
+            if liveCatchUp.leftOutMs > leftOutToldMs, !liveCatchUp.catching {
+                let ms = Int(liveCatchUp.leftOutMs - leftOutToldMs)
+                leftOutToldMs = liveCatchUp.leftOutMs
+                capture.ctl.async { Log.shared.event("voice_live_caught_up", ["silence_left_out_ms": ms]) }
             }
             original.coverPull(hub?.listenPullFrames ?? 0)
             original.pump(now: now)
@@ -632,7 +659,8 @@ final class VoiceSession {
                 for lane in VoiceLane.allCases where lanes[lane].desired.mode == .translate { stopLane(lane, mode: lane == .speak ? .own : .off, reason: lost) }
             }
             releasePins()
-            for lane in VoiceLane.allCases { lanes[lane].faults.workerReports([]) }
+            // what the lost worker had not made yet is told anew by the next one, or never comes
+            for lane in VoiceLane.allCases { lanes[lane].faults.workerReports([]); lanes[lane].backlog = LaneBacklog() }
             if let reason { noteFault(.listen, reason); noteFault(.speak, reason) }
         }
         if phase == .stopped && (callEnded || privacyStopped) { finished() }
@@ -652,6 +680,12 @@ final class VoiceSession {
                 capture.wlock.lock(); let result = playback?.cancelStatus(request.parentKey); capture.wlock.unlock()
                 if let result { link?.send("cancel_status_reply", CancelStatusReply(requestId: request.requestId, parentKey: request.parentKey, result: result)) }
             case "cancel_lane": cancelLane(try VoiceWire.decode(CancelLane.self, fromObject: object))
+            case "hold_voice":
+                let hold = try VoiceWire.decode(HoldVoice.self, fromObject: object)
+                hub?.givesWay(hold.lane).hold(forMs: hold.holdMs)
+            case "lower_voice":
+                let low = try VoiceWire.decode(LowerVoice.self, fromObject: object)
+                hub?.givesWay(low.lane).lower(forMs: low.lowerMs)
             case "lane_status":
                 let status = try VoiceWire.decode(LaneStatus.self, fromObject: object)
                 lanes[status.lane].backlog = status.backlog; lanes[status.lane].health = status.sourceHealth
@@ -760,7 +794,7 @@ final class VoiceSession {
     }
 
     /// The worker ends output of a lane. A Listen failure cancels nothing: what is queued finishes, then the original plays until the
-    /// next translated phrase arrives.
+    /// next translated phrase arrives. The same when the other side speaks the person's own language, which is no failure.
     private func cancelLane(_ message: CancelLane) {
         guard message.targetGeneration >= lanes[message.lane].desired.targetGeneration else { return }
         let failure = message.reason != "cancelled_by_person" && message.reason != VoiceReason.prepareSuperseded.rawValue
@@ -772,7 +806,7 @@ final class VoiceSession {
             _ = playback?.cancelLane(message.lane, only: message.cancelledParents.isEmpty ? nil : Set(message.cancelledParents))
         }
         capture.wlock.unlock()
-        if failure { noteFault(message.lane, message.reason) }
+        if failure && message.reason != VoiceReason.alreadyInTarget.rawValue { noteFault(message.lane, message.reason) }
         changed()
     }
     private func handle(_ events: [PlaybackEvent]) {
@@ -1020,6 +1054,7 @@ final class VoiceSession {
         capture.wlock.lock()
         if lane == .listen { listenSelector.off(); hub?.setListenProgram(tapOwnsOriginal ? listenSelector.program : .silent) }
         else { if mode == .own { arbiter.own() } else { arbiter.stopped() }; hub?.setSpeakProgram(arbiter.program) }
+        hub?.givesWay(lane).stop()
         let cancelled = playback?.cancelLane(lane) ?? []
         var page = mc_lane_progress_snapshot_t()
         let block: Int64 = playback.map { mc_lane_progress_read($0.lanes[lane].progress, &page) == 1 ? Int64(page.callbacks) : 0 } ?? 0
@@ -1157,6 +1192,15 @@ final class VoiceSession {
                 Log.shared.event("voice_ptt_encode_failed", ["error": "\(error)"])
                 acknowledge(waiter, ok: false, err: VoiceReason.decodeError.rawValue)
             }
+        case .voiceLiveVolume:
+            guard let lane = command.args.lane, let volume = command.args.volume, (0...1).contains(volume) else {
+                acknowledge(waiter, ok: false, err: VoiceReason.decodeError.rawValue); return
+            }
+            capture.wlock.lock()
+            if lane == .speak { ownVolume = volume } else { originalVolume = volume }
+            hub?.setLiveVolume(lane, volume)
+            capture.wlock.unlock()
+            Log.shared.event("voice_live_volume", ["lane": lane.rawValue, "volume": volume]); acknowledge(waiter, ok: true, err: nil)
         case .voiceReplay:
             let availability = ReplayForward.Availability(callLive: recording == .on && !privacyStopped && !callEnded,
                                                           workerPresent: link != nil && workerPhase != .stopped, workerReason: workerReason)
@@ -1208,6 +1252,12 @@ final class VoiceSession {
     private func updateUplink() {
         uplinkStatus = Self.uplink(microphoneReady: hub?.microphoneReady ?? false, blackHoleRunning: hub?.blackHoleRunning ?? false,
                                    observation: uplinkObservation)
+        conferenceInputSilent = Self.othersHearNothing(uplink: uplinkStatus.status, observation: uplinkObservation, stopped: privacyStopped)
+    }
+    /// The call app listens to the virtual microphone and nothing plays into it, in the person's own voice either: Recording Off, or a
+    /// microphone that could not be prepared. Whether a translation is on makes no difference to the others.
+    static func othersHearNothing(uplink: UplinkStatus, observation: UplinkObservation, stopped: Bool) -> Bool {
+        observation == .blackHole && (stopped || uplink != .processed)
     }
     /// What the other side hears of the person's translated voice: processed only while the virtual microphone runs and the call
     /// listens to it (or may), never when the call app picked a physical microphone, and unavailable without a ready microphone.
@@ -1287,18 +1337,32 @@ final class VoiceSession {
 
     // MARK: route watch, graph failure (control queue)
 
-    /// Device presence and formats are read off callbacks every second, so a route change is caught even without a notification.
+    /// Device presence and formats are read off callbacks every second, so a route change is caught even without a notification. Changes
+    /// that keep coming are followed further and further apart (RebuildPace): each one interrupts the microphone.
     private func pollRoute() {
-        guard !privacyStopped, !callEnded, capture.session?.source == .real else { return }
+        guard !privacyStopped, !callEnded, capture.session?.source == .real, !capture.devicesSettling else { return }
         let app = capture.activeAppDevices
         guard let next = currentRoute(appMicUID: app?.mic, appOutputUID: app?.out) else { return }
         let now = HostClock.ns(), working = hub?.running == true && (next.mic == nil || hub?.microphoneReady == true)
         if next != route {
+            let due = routeChangeDueNs ?? now + routePace.wait(now: now) - RebuildPace.atOnceNs
+            routeChangeDueNs = due
+            guard now >= due else { return }
+            routeChangeDueNs = nil
             Log.shared.event("voice_route_change", ["from": route?.record ?? "-", "to": next.record])
             routeChanged(to: next)
         } else if graphRetry.due(working: working, now: now) {
             Log.shared.event("voice_graph_retry", ["route": next.record])
             routeChanged(to: next)
+        } else if let hub, let output = next.output, headphonePace.opensAgain(took: hub.listenTook, rate: hub.clientRate, device: HAL.speed(output), now: now) {
+            Log.shared.event("voice_headphones_wrong_speed", ["speed": headphonePace.speed, "route": next.record])
+            routeChanged(to: next)
+        } else if next.mic != nil, silentMicrophone.opensAgain(silentSinceNs: capture.microphoneSilentSinceNs,
+                                                                       openedNs: capture.microphoneOpenedNs, now: now) {
+            Log.shared.event("microphone_silent", ["route": next.record])
+            opensGraphAgain = true
+            capture.rebuild(cause: "microphone_silent")
+            opensGraphAgain = false
         }
         checkListenEcho(now: now)
     }
@@ -1312,9 +1376,9 @@ final class VoiceSession {
         changed()
     }
     /// VoiceProcessingIO failed: Listen moves to the ordinary output graph at a fenced cut and the processed uplink reports its
-    /// interruption.
+    /// interruption. While the devices are changing it waits for the rebuild that follows them.
     private func graphFailed(_ reason: String) {
-        guard let hub, hub.mode == .voiceProcessing, let route, let output = route.output else { return }
+        guard !capture.devicesSettling, let hub, hub.mode == .voiceProcessing, let route, let output = route.output else { return }
         Log.shared.event("voice_graph_failed", ["reason": reason])
         capture.wlock.lock()
         hub.stop()
@@ -1349,7 +1413,7 @@ final class VoiceSession {
     /// output permission and is shut down once capture's receipts are acknowledged.
     func privacyStop() {
         privacyStopped = true; recording = .off
-        conferenceInputSilent = uplinkObservation == .blackHole
+        updateUplink()
         lanes.speak.desired.mode = .off; lanes.listen.desired.mode = .off
         persist()
         releasePins()
@@ -1377,6 +1441,7 @@ final class VoiceSession {
         for source in [micSource, remoteSource] { if let ring = source.detach() { ring.zeroBody(); ring.unlinkFile() } }
         capture.wlock.unlock()
         link = nil
+        capture.removeEndedVoiceCalls()
     }
 
     private func persist() {
@@ -1418,7 +1483,7 @@ final class VoiceSession {
         }
         return ["route": route?.record ?? NSNull(), "graph": hub.map { $0.mode == .voiceProcessing ? "voice_processing" : "listen_only" } ?? "none",
                 "client_rate": hub?.clientRate ?? 0, "original_bridge": bridge(originalBridge), "own_bridge": bridge(ownBridge),
-                "return_echo": remoteSource.echo?.diagnostics() ?? NSNull(), "tap_owns_original": tapOwnsOriginal,
+                "return_echo": remoteSource.echo?.diagnostics() ?? NSNull(), "tap_owns_original": tapOwnsOriginal, "own_volume": ownVolume, "original_volume": originalVolume,
                 "mic_tail_drained": micSource.tailFramesDrained, "remote_tail_drained": remoteSource.tailFramesDrained]
     }
 }

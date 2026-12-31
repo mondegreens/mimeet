@@ -32,6 +32,16 @@ describe('one resolver picks the source from evidence', () => {
     assert.equal(picked.provider, 'elevenlabs');
   });
 
+  // Failure a person meets: the translation waits for the end of every long sentence, although a connected service can follow it.
+  // catches: the interpreter is not asked for
+  it('takes the recognizer that follows a translation while there is one, and only when it can serve the lane', () => {
+    const base = { kind: 'remote' as const, preferred: 'elevenlabs' as const, interpreter: 'soniox' as const };
+    assert.equal(resolveSourceFor(base).provider, 'soniox');
+    assert.equal(resolveSourceFor({ ...base, keys: { soniox: false } }).provider, 'elevenlabs');
+    assert.equal(resolveSourceFor({ ...base, unavailable: ['soniox'] }).provider, 'elevenlabs');
+    assert.equal(resolveSourceFor({ ...base, interpreter: null }).provider, 'elevenlabs');
+  });
+
   it('uses Flux only when the saved preference names it, and never as a fallback', () => {
     assert.equal(resolveSourceFor({ kind: 'mic', preferred: 'deepgram' }).provider, 'deepgram');
     assert.notEqual(resolveSourceFor({ kind: 'mic', preferred: 'elevenlabs', unavailable: ['elevenlabs'] }).provider, 'deepgram');

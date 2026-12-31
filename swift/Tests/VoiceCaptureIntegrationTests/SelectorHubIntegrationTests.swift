@@ -19,23 +19,28 @@ final class SelectorHubIntegrationTests: XCTestCase {
         fixture = nil
     }
 
+    /// What is heard once the levels have settled.
     private func heard(_ machine: ListenSelectorMachine) -> [Float] {
         fixture.setListen(machine.program)
-        fixture.pushOriginal(fixture.constant(0.25))
-        return fixture.renderListen()
+        var block: [Float] = []
+        for _ in 0..<20 { fixture.pushOriginal(fixture.constant(0.25)); block = fixture.renderListen() }
+        return block
     }
+    private let interpreted = 0.5 + 0.25 * OriginalUnderneath.under
+    /// The original while its translation is being made.
+    private let waiting = 0.25 * OriginalUnderneath.waiting
 
-    func testAnActivationIsHeardAsOriginalThenSilenceThenInterpretedThenOriginalAgain() {
+    func testAnActivationIsHeardAsAQuietOriginalUntilTheInterpretedComesThenOriginalAgain() {
         var machine = ListenSelectorMachine()
         assertAll(heard(machine), equal: 0.25, "original")
         machine.committed()
-        assertAll(heard(machine), equal: 0, "preparing")
+        assertAll(heard(machine), equal: waiting, "preparing")
         firstUnitArrives()
-        assertAll(heard(machine), equal: 0.5, "the first unit")
+        assertAll(heard(machine), equal: interpreted, "the first unit")
         machine.firstBlockRendered()
-        assertAll(heard(machine), equal: 0.5, "interpreted")
+        assertAll(heard(machine), equal: interpreted, "interpreted")
         machine.failed(queued: true)
-        assertAll(heard(machine), equal: 0.5, "recovering finishes the queued units")
+        assertAll(heard(machine), equal: interpreted, "recovering finishes the queued units")
         machine.drained()
         assertAll(heard(machine), equal: 0.25, "original again")
     }
@@ -43,7 +48,7 @@ final class SelectorHubIntegrationTests: XCTestCase {
     func testAFailureWhilePreparingBringsTheOriginalBack() {
         var machine = ListenSelectorMachine()
         machine.committed()
-        assertAll(heard(machine), equal: 0, "preparing")
+        assertAll(heard(machine), equal: waiting, "preparing")
         machine.failed(queued: false)
         assertAll(heard(machine), equal: 0.25, "after the failure")
     }
@@ -56,7 +61,7 @@ final class SelectorHubIntegrationTests: XCTestCase {
         machine.suspended = true
         assertAll(heard(machine), equal: 0, "suspended while interpreted")
         machine.suspended = false
-        assertAll(heard(machine), equal: 0.5, "resumed")
+        assertAll(heard(machine), equal: interpreted, "resumed")
         var original = ListenSelectorMachine()
         original.suspended = true
         assertAll(heard(original), equal: 0, "suspended on the original")

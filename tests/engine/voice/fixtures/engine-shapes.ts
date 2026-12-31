@@ -189,14 +189,14 @@ export type ScribeProfileData = {
 export const DEFAULT_SCRIBE_PROFILE: ScribeProfileData = {
   strategy: 'turn_prediction', end_of_turn_threshold: 0.9, vad_silence_threshold_secs: 1.5, safeguard_after_ms: 20000, safeguard_reply_timeout_ms: 5000,
 };
-export type ScribeOptions = RecognizerOptions & { profile?: Partial<ScribeProfileData>; pieceAfterMs?: number; keyterms?: string[]; providerSession?: string };
+export type ScribeOptions = RecognizerOptions & { profile?: Partial<ScribeProfileData>; pieceAfterMs?: number; keyterms?: string[]; languages?: string[]; providerSession?: string };
 
 /** The options the source owner passes a Scribe session; the session starts at sample 0 of the test ring. */
 export function scribeConstructorOptions(o: ScribeOptions): Record<string, unknown> {
   return {
     url: o.url, key: o.apiKey ?? 'test-elevenlabs-key', startSample: 0, sampleRate: o.rate ?? 48000,
     profile: { ...DEFAULT_SCRIBE_PROFILE, ...o.profile }, pieceAfterMs: o.pieceAfterMs ?? 6000, keyterms: o.keyterms ?? [],
-    openTimeoutMs: 5000, pingEveryMs: 5000, pendingMetadata: 64,
+    openTimeoutMs: 5000, pingEveryMs: 5000, pendingMetadata: 64, ...(o.languages ? { languages: o.languages } : {}),
   };
 }
 
@@ -218,7 +218,7 @@ export interface RecognizerRig {
   close(): void;
 }
 
-const RECOGNIZER_EVENTS = ['ready', 'open', 'partial', 'paused', 'committed', 'metadata', 'health', 'drained', 'vendor_error', 'closed', 'close', 'down', 'error', 'session'];
+const RECOGNIZER_EVENTS = ['ready', 'open', 'partial', 'clause', 'paused', 'committed', 'metadata', 'health', 'drained', 'vendor_error', 'closed', 'close', 'down', 'error', 'session'];
 
 function recognizerRig(recognizer: object, dir: string, rate: number, kind: 'mic' | 'remote'): RecognizerRig {
   const ring = new RingWriter({ file: `${dir}/${kind}.ring`, kind, sampleRate: rate, capacityFrames: rate * 120 });
@@ -258,7 +258,7 @@ export function openScribeRecognizer(dir: string, o: ScribeOptions): RecognizerR
   return recognizerRig(construct<object>(scribeModule, 'ScribeRecognizer', scribeConstructorOptions(o)), dir, rate, o.kind ?? 'remote');
 }
 
-export type SonioxOptions = RecognizerOptions & { idleTimeoutMs?: number; maxEndpointDelayMs?: number; languageHints?: string[]; context?: object };
+export type SonioxOptions = RecognizerOptions & { idleTimeoutMs?: number; maxEndpointDelayMs?: number; languageHints?: string[]; context?: object; translateTo?: string | null; twoVoices?: boolean };
 
 /** Wire retention of the test sessions: two 100 ms messages, so a resume can ask for messages the session no longer keeps. */
 export const SONIOX_TEST_RETENTION_MS = 200;
@@ -268,7 +268,7 @@ export function sonioxConstructorOptions(o: SonioxOptions): Record<string, unkno
     url: o.url, key: o.apiKey ?? 'test-soniox-key', startSample: 0, sampleRate: o.rate ?? 48000,
     profile: { max_endpoint_delay_ms: o.maxEndpointDelayMs ?? 500, idle_timeout_ms: o.idleTimeoutMs ?? 3000 },
     languageHints: o.languageHints ?? ['en'], context: o.context ?? null, clientReferenceId: 'call-1:remote', openTimeoutMs: 5000,
-    retentionMs: SONIOX_TEST_RETENTION_MS,
+    retentionMs: SONIOX_TEST_RETENTION_MS, ...(o.translateTo === undefined ? {} : { translateTo: o.translateTo }), ...(o.twoVoices ? { twoVoices: true } : {}),
   };
 }
 
@@ -363,6 +363,8 @@ export type ResolveInput = {
   localLanguages?: string[] | null;
   voiceSetup?: boolean;
   config?: object;
+  /** the provider that can follow the lane's translation clause by clause */
+  interpreter?: string | null;
 };
 
 /** The resolver as the source path calls it: the preference in the tunables, the evidence as a capabilities object. `config` and
@@ -373,7 +375,7 @@ export function resolveSourceFor(input: ResolveInput): { provider: string | null
   const local = input.localLanguages ?? null;
   const result = exported(resolverModule, 'resolveSource')({
     kind: input.kind, tunables, keys: { elevenlabs: true, soniox: true, deepgram: true, ...input.keys },
-    languages: input.expectedLanguages ?? [], unavailable: new Set(input.unavailable ?? []),
+    languages: input.expectedLanguages ?? [], unavailable: new Set(input.unavailable ?? []), interpreter: input.interpreter ?? null,
     capabilities: {
       cloud: (provider: 'elevenlabs' | 'soniox' | 'deepgram', _kind: string, tag: string) => input.incapable?.[provider]?.includes(tag) ? 'incapable' : 'unknown',
       localLanguages: () => local,
@@ -490,13 +492,13 @@ export function makeLocalRecovery(o: { sock: string; callId: string; queue?: num
 }
 
 export interface ConsumerLike { start(): unknown; stop(): unknown }
-export type ConsumerOptions = { sock: string; callId: string; captureInstance: string; transcriptFile: string; consume: (event: unknown, cursor: number) => void;
+export type ConsumerOptions = { sock: string; callId: string; captureInstance: string | (() => string); transcriptFile: string; consume: (event: unknown, cursor: number) => void;
   voiceEvent?: (lane: string, event: unknown) => void };
 
 /** Main's consumer as main builds it: the live folder holds `transcript.jsonl`; no context terms and no keys in these tests. */
 export function makeConsumer(o: ConsumerOptions): ConsumerLike {
   return construct<ConsumerLike>(consumerModule, 'VoiceSourceConsumer', {
-    socketPath: o.sock, callId: o.callId, captureInstance: () => o.captureInstance, liveDir: path.dirname(o.transcriptFile),
+    socketPath: o.sock, callId: o.callId, captureInstance: typeof o.captureInstance === 'function' ? o.captureInstance : () => o.captureInstance as string, liveDir: path.dirname(o.transcriptFile),
     maxLineBytes: 1 << 20, reconnectMs: 100, consume: o.consume, ...(o.voiceEvent ? { voiceEvent: o.voiceEvent } : {}),
     context: () => ({ glossary: [], context: { participants: [], meeting_terms: [] } }), keys: async () => ({}),
   });

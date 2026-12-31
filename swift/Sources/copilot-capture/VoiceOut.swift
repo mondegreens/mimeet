@@ -12,7 +12,7 @@ enum VoiceOutDevice {
         let def = HAL.resolveInput(HAL.defaultDevice(input: true))
         if HAL.uid(def) != blackHoleUID && HAL.transport(def) != "virtual" { return def }
         let inputs = HAL.array(HAL.system, kAudioHardwarePropertyDevices).filter {
-            !HAL.array($0, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput).isEmpty && HAL.uid($0) != blackHoleUID
+            HAL.hasRealInput($0) && HAL.uid($0) != blackHoleUID
         }
         return inputs.first { HAL.transport($0) == "builtin" }
             ?? inputs.first { HAL.transport($0) != "virtual" && HAL.transport($0) != "aggregate" } ?? def

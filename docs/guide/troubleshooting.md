@@ -25,6 +25,10 @@ Mimeet treats it as a call when one app uses both the microphone and the speaker
 
 Mimeet needs the system audio permission to hear the call. Check it in System Settings › Privacy & Security › Screen & System Audio Recording ([Permissions](permissions.md)). If it was turned off, turn it on there.
 
+## Words of the other side drop out
+
+In Google Meet, ask them to turn off Studio sound under Settings › Audio: it can cut out quiet words before they reach you. Your own Studio sound does the same to what they hear.
+
 ## My side is missing from the transcript
 
 Check System Settings › Privacy & Security › Microphone, and that the right microphone is chosen in System Settings › Sound › Input.
@@ -35,7 +39,12 @@ Their voice reaches your microphone. Wear headphones.
 
 ## Everyone in the room shows as "You"
 
-People who share one microphone in a room are all heard as you.
+Mimeet tells voices at your microphone apart only in a recording you begin with **Start Now**, and only with an ElevenLabs or Soniox key. Check both:
+
+- In a call through an app, everyone at your microphone is written as you.
+- Without one of these keys, or while the service is down, the words are written but not whose they are. The window says so.
+
+If you clicked **Only Me**, that meeting stays as it is. See [People in one room](first-call.md#people-in-one-room).
 
 ## A speech service stopped working
 
@@ -55,4 +64,4 @@ Audio Recording access, and BlackHole 2ch for Speak as.
 
 ## Report a problem
 
-Settings › General › **Open Logs** opens the logs. Open an issue at [github.com/mondegreens/mimeet/issues](https://github.com/mondegreens/mimeet/issues). Read a log before you attach it, and never attach transcripts or notes of other people's calls.
+Settings › About › **Open Logs** opens the logs. Open an issue at [github.com/mondegreens/mimeet/issues](https://github.com/mondegreens/mimeet/issues). Read a log before you attach it, and never attach transcripts or notes of other people's calls.

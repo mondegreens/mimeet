@@ -11,7 +11,7 @@ The full license texts of everything included in the app are inside it: `Mimeet.
 - Node.js runtime: Node.js contributors, MIT and the licenses in Node's LICENSE file (OpenSSL, V8, ICU, libuv and others)
 - better-sqlite3 13.1.1: Joshua Wise, MIT; SQLite: public domain
 - onnxruntime-node and onnxruntime-common 1.31.1: Microsoft, MIT
-- ws 8.23.0: Einar Otto Stangvik, Arnout Kazemier, Luigi Pinca, MIT
+- ws 8.23.4: Einar Otto Stangvik, Arnout Kazemier, Luigi Pinca, MIT
 - node-addon-api 8.9.2, adm-zip 0.6.1, globalthis, define-properties, define-data-property, es-define-property, es-errors, gopd, has-property-descriptors, object-keys, matcher, escape-string-regexp, serialize-error: MIT
 - global-agent 4.1.8: Gajus Kuizinas, BSD-3-Clause
 - semver 7.8.6: GitHub Inc., ISC
@@ -32,4 +32,4 @@ The full license texts of everything included in the app are inside it: `Mimeet.
 
 ## Services you may connect
 
-Anthropic, ElevenLabs, Deepgram and Soniox are independent services used under your own account and their terms. Their names are trademarks of their owners. Mimeet is not affiliated with or endorsed by them.
+Anthropic, ElevenLabs, Deepgram, Soniox and Pokee are independent services used under your own account and their terms. Their names are trademarks of their owners. Mimeet is not affiliated with or endorsed by them.

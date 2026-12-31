@@ -29,6 +29,8 @@ final class VoiceWorkerLink {
     var helloBody: (() -> CaptureHello?)?
     /// Read on the link queue every tick; must be safe to call from any thread.
     var heartbeatBody: (() -> Heartbeat)?
+    /// What runs as the worker; set before `start()`.
+    var command = VoiceWorkerLink.executable
 
     private var process: Process?
     private var spawnedNs: UInt64 = 0
@@ -183,7 +185,7 @@ final class VoiceWorkerLink {
         }
     }
     private func spawn(now: UInt64) {
-        guard let (node, arguments) = Self.executable() else {
+        guard let (node, arguments) = command() else {
             setPhase(.stopped, reason: VoiceReason.workerStartTimeout.rawValue)
             Log.shared.event("voice_worker_no_executable", ["call_id": callId]); return
         }
@@ -308,6 +310,8 @@ final class VoiceWorkerLink {
             }
         }
         write(line)
+        // the worker is silent until it hears this. The state above can wait seconds for a Bluetooth headset to open, and that wait is not the worker's
+        lastInboundNs = HostClock.ns()
     }
     private func encode<T: Encodable>(_ type: String, _ body: T) throws -> Data {
         seq += 1

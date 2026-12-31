@@ -1,4 +1,4 @@
-// E4 after-call notes (rules A1–A4) on the model mock. Usage: node --experimental-strip-types e4-after.ts <out.json>
+// The notes written after a call, on the model mock. Usage: node --experimental-strip-types <this file> <out.json>
 import '../persona.mts';   // the test owner (tests/persona.mts)
 import fs from 'node:fs';
 import os from 'node:os';
@@ -53,7 +53,10 @@ rule('A1_after_md', ['## Summary', '## Decisions', '## Actions', '## Open loops'
 const b = reqs.at(-1) as { model: string; output_config: { effort: string }; messages: { role: string; content: string }[] };
 const user = b.messages[0]!.content;
 rule('A2_request', b.model === 'claude-opus-5-5' && b.output_config.effort === 'medium' && b.messages[1]!.role === 'system' && /Write the notes/.test(b.messages[1]!.content)
-  && user.includes('SUMMARY 1') && user.includes('Mark will do it') && !user.includes('OLD covered line') && !user.includes('STANDBY duplicate'), { roles: b.messages.map((m) => m.role) });
+  && user.includes('Mark will do it') && !user.includes('STANDBY duplicate'), { roles: b.messages.map((m) => m.role) });
+// A9: notes missed what was agreed early in a call: of the part a summary covers the model saw 100 words per 10 minutes, on real
+// calls 8 to 47 % of what was said. The whole call goes in word for word; only a call too long for one request has its start as summaries.
+rule('A9_the_whole_call_is_read', user.includes('OLD covered line') && !user.includes('SUMMARY 1'), { early_line: user.includes('OLD covered line'), summaries: user.includes('SUMMARY 1') });
 // A7: a voice nobody named reaches the notes as "Them", never as the speech service's label ("speaker_0")
 rule('A7_unnamed_voice_is_them_not_a_label', !user.includes('speaker_0') && user.includes('{"who":"Them","text":"Can you share the roadmap too?"}'), { label_sent: user.includes('speaker_0') });
 // A4: proposals only, until confirm
@@ -115,5 +118,44 @@ rule('A8_refused_notes_come_back', failed3 && failed4 && sameKeyBack.length === 
   && JSON.stringify(newKeyBack) === '["call-4"]' && fs.existsSync(path.join(CALL4, 'after.md')) && !fs.existsSync(failedOf('call-3')) && !fs.existsSync(failedOf('call-4')),
   { failed: [failed3, failed4], same_key_requeued: sameKeyBack, restart_requests: restartSpent, try_again: retry.status, try_again_out: retry.stdout.trim().slice(0, 120),
     new_key_requeued: newKeyBack, written: [fs.existsSync(path.join(CALL3, 'after.md')), fs.existsSync(path.join(CALL4, 'after.md'))] });
+// The next four are what a person met in the notes of real calls. One queue, one mock model that answers what the check needs.
+const ask = async (id: string, files: { transcript?: object[]; events?: object[]; health?: object[]; summaries?: object[]; voices?: object; started_at?: string }) => {
+  const dir = path.join(MEET, id), live = path.join(dir, 'live'); fs.mkdirSync(live, { recursive: true });
+  for (const f of ['transcript', 'events', 'health', 'summaries'] as const) fs.writeFileSync(path.join(live, `${f}.jsonl`), (files[f] ?? []).map((r) => JSON.stringify(r)).join('\n'));
+  if (files.voices) fs.writeFileSync(path.join(dir, 'voices.json'), JSON.stringify(files.voices));
+  fs.writeFileSync(path.join(dir, 'call.json'), JSON.stringify({ call_id: id, started_at: files.started_at ?? '2026-12-22T15:00:00' }));
+  const n = reqs.length, q = new AfterQueue({ mc: MC, key: () => 'k', ledger, log: (e) => logs.push(e), backoffMs: [10] }); q.enqueue(id, dir);
+  for (let i = 0; i < 80 && !fs.existsSync(path.join(dir, 'after.md')); i++) { await new Promise((r) => setTimeout(r, 25)); await q.drain(); }
+  const read = (f: string) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return ''; } };
+  const sent = reqs.slice(n) as { max_tokens: number; messages: { content: string }[] }[];
+  return { sent, record: sent.at(-1)?.messages[0]!.content ?? '', md: read('after.md'), json: JSON.parse(read('after.json') || '{}') as Record<string, any> };
+};
+const line = (seg: string, text: string, x: object = {}) => ({ kind: 'final', used: true, t_ms: T, seg_id: seg, who: 'speaker_0', channel: 'remote', session_id: 's1', text, ...x });
+// A10: the engine stopped before the call ended, so nobody wrote each line's name: "Them" promised everything
+{
+  const r = await ask('c10', { transcript: [line('r1', 'I will send the contract.'), { kind: 'voice', seg_id: 'r1', voice: 2 }, line('r2', 'And I will sign it.', { who: 'speaker_1' }), { kind: 'voice', seg_id: 'r2', voice: 3 }],
+    voices: { lines: {}, persons: [{ voice: 1, joined: [2], given: 'Dana', labels: ['p1'], name: 'Dana' }, { voice: 3, joined: [], given: null, labels: [], name: 'Speaker 2' }] } });
+  rule('A10_names_survive_an_engine_that_stopped', r.record.includes('{"who":"Dana","text":"I will send the contract."}') && r.record.includes('{"who":"Speaker 2","text":"And I will sign it."}'), { record: r.record.slice(-260) });
+}
+// A11: a call the services could not hear was noted as "Nothing was said in this call."
+{
+  const deaf = await ask('c11', { transcript: [{ kind: 'source_event', used: false, event_kind: 'gap', reason: 'recognizer_down' }] }), quiet = await ask('c12', {});
+  rule('A11_an_unheard_call_is_not_called_silent', /speech recognition did not work/.test(deaf.json.summary) && /heard no speech/.test(quiet.json.summary) && !/Nothing was said/.test(deaf.md + quiet.md) && deaf.sent.length + quiet.sent.length === 0,
+    { deaf: deaf.json.summary, quiet: quiet.json.summary });
+}
+// A12: "by Friday" was counted from the day of the click, a week later; the notes now carry the day itself, and only a real one
+{
+  const was = NOTES.actions; (NOTES as any).actions = [{ who: 'Alex', what: 'send the report', when: 'by Friday', due: '2026-12-25' }, { who: 'Alex', what: 'call back', when: 'soon', due: 'soon' }];
+  const r = await ask('c13', { transcript: [line('m1', 'I will send it by Friday.', { who: 'Alex', channel: 'mic' })] }); NOTES.actions = was;
+  rule('A12_a_promise_carries_its_day', r.record.includes('CALL DATE: 2026-12-22 (Tuesday)') && r.json.actions[0].due === '2026-12-25' && !('due' in r.json.actions[1]) && r.json.actions[1].when === 'soon', { actions: r.json.actions });
+}
+// A13: a call of more than five hours: its end word for word, its start as summaries, within one request
+{
+  const words = 'We go through the plan one more time. '.repeat(6);
+  const transcript = Array.from({ length: 2000 }, (_, i) => line(`l${i}`, `${i} ${words}`, { t_ms: T + i * 10_000, who: 'Alex', channel: 'mic' }));
+  const summaries = [0, 1, 2, 3, 4].map((i) => ({ from_t: T + i * 4_000_000, to_t: T + (i + 1) * 4_000_000 - 1, summary: `part ${i}` }));
+  const r = await ask('c14', { transcript, summaries });
+  rule('A13_a_very_long_call_fits_and_nothing_is_missing', r.record.length < 260_000 && r.record.includes(`"1999 ${words.trim().slice(0, 20)}`) && !r.record.includes('"text":"0 We') && r.record.includes('part 0') && !r.record.includes('part 4'), { chars: r.record.length });
+}
 const all = Object.values(R).every((r) => (r as { pass: boolean }).pass);
 fs.writeFileSync(out, JSON.stringify({ rules: R, all_pass: all }, null, 1)); console.log('ALL', all); process.exit(0);

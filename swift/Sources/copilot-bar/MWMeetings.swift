@@ -138,6 +138,25 @@ enum Meetings {
         return (saved ?? [:]).merging(current) { _, new in new }
     }
     static func afterStatus(_ dir: String) -> [String: Any]? { readJSON(dir + "/after-status.json") }
+    static let notesNeedKey = "notes need an Anthropic key"
+    /// How a finished call's notes stand, in the words of the meeting list; Home says the same. A call in which nothing was said has none, and
+    /// notes that wait for a key are neither being written nor tried again.
+    static func notesNow(_ dir: String, callId: String) -> [String] {
+        let ready = exists(dir + "/after.json") || exists(dir + "/after.md")
+        let heard = ((try? FileManager.default.attributesOfItem(atPath: dir + "/live/transcript.jsonl")[.size]) as? NSNumber)?.intValue ?? 0
+        if !ready && heard == 0 { return ["not recorded"] }
+        let status = afterStatus(dir), queued = callId.isEmpty ? nil : readJSON(MW.mc + "/run/after-queue/\(callId).json")
+        let now: String?
+        switch status?["state"] as? String {
+        case "running": now = "notes processing"
+        case "waiting_retry": now = "notes will be tried again"
+        case "failed": now = "notes failed"
+        case "paused": now = "notes paused"
+        default: now = !ready && queued != nil ? "writing notes" : nil
+        }
+        let waitsForKey = ["notes processing", "notes will be tried again", "writing notes"].contains(now) && ((status ?? queued)?["last_error"] as? String ?? "").contains("no Claude key")
+        return (ready ? ["notes ready"] : []) + (now.map { [waitsForKey ? notesNeedKey : $0] } ?? [])
+    }
     private static func spendFileSignature(_ dir: String, callId: String) -> String {
         let queuePath = callId.isEmpty ? "" : MW.mc + "/run/after-queue/\(callId).json"
         return [dir + "/spend.json", dir + "/after-status.json", dir + "/after.json", queuePath, Config.meetingsDir + "/spend.sqlite", Config.meetingsDir + "/spend.sqlite-wal"].map { p in
@@ -156,7 +175,6 @@ enum Meetings {
             let app = CallApp.by(s.app).match.map { appName($0) } ?? "any app"
             out.append(MeetingItem(id: dir, kind: .pending, title: s.title, sub: "\(Fmt.dayTime(s.start)) · \(app) · \(ready ? "ready" : "draft")", dot: ready ? .ready : .draft, start: s.start, slug: slug))
         }
-        let queue = MW.mc + "/run/after-queue"
         for name in ((try? fm.contentsOfDirectory(atPath: root)) ?? []).sorted(by: >) where name != "pending" && !name.hasPrefix(".") {
             let dir = root + "/" + name
             // a past call is read again only when its call.json, its notes or its notes job changed (the list refreshes every 2 s)
@@ -167,7 +185,7 @@ enum Meetings {
             let callId = cj["call_id"] as? String ?? ""
             let spendFiles = spendFileSignature(dir, callId: callId)
             if dir != liveDir, let c = pastCache[dir], c.mtime == mtime, c.notes == notes, c.spendFiles == spendFiles,
-               notes || !( ["running", "waiting_retry", "paused", "failed"].contains(c.item.spendState ?? "") || c.item.sub.contains("writing notes") || c.item.sub.contains("the Claude key")) {
+               notes || !( ["running", "waiting_retry", "paused", "failed"].contains(c.item.spendState ?? "") || c.item.sub.contains("writing notes") || c.item.sub.contains(notesNeedKey)) {
                 var it = c.item; it.needsYou = needsYouCached(dir, started: it.start, writing: ["running", "waiting_retry", "paused", "failed"].contains(it.spendState ?? "") || it.sub.contains("writing notes")); out.append(it); continue }
             let started = isoDate(cj["started_at"] as? String); let app = appName(cj["app"] as? String); let slug = cj["slug"] as? String ?? ""
             let t = title(dir, slug: slug, app: app)
@@ -177,19 +195,10 @@ enum Meetings {
             }
             var parts = [started.map(Fmt.day) ?? name.prefix(10).description]
             if let d = cj["duration_s"] as? Int { parts.append(Fmt.minutes(d)) } else if let d = cj["duration_s"] as? Double { parts.append(Fmt.minutes(Int(d))) }
-            // a call the app saw but did not record (recording off, or nobody spoke): said plainly, so it never reads as lost notes
-            let heard = ((try? FileManager.default.attributesOfItem(atPath: dir + "/live/transcript.jsonl")[.size]) as? NSNumber)?.intValue ?? 0
-            if exists(dir + "/after.json") || exists(dir + "/after.md") { parts.append("notes ready") }
-            else if heard == 0 { parts.append("not recorded") }
-            else if let id = cj["call_id"] as? String, exists("\(queue)/\(id).json") {
-                // a notes job that cannot run without the Claude key says so, instead of "writing notes" for ever
-                parts.append(((readJSON("\(queue)/\(id).json")?["last_error"] as? String) ?? "").contains("no Claude key") ? "notes need an Anthropic key" : "writing notes") }
+            parts += notesNow(dir, callId: callId)
             let afterState = (afterStatus(dir)?["state"] as? String) ?? ""
             let writingAfter = afterState == "running" || afterState == "waiting_retry"
             let total = spendUSD(dir, callId: callId)
-            if writingAfter { parts.append(afterState == "waiting_retry" ? "notes retry queued" : "notes processing") }
-            else if afterState == "failed" { parts.append("notes failed") }
-            else if afterState == "paused" { parts.append("notes paused") }
             let savedSpend = spendBreakdown(dir) ?? [:]
             let spendUnsure = ["estimated_usd", "lost", "unpriced"].contains { ((savedSpend[$0] as? NSNumber)?.doubleValue ?? 0) > 0 }
             var item = MeetingItem(id: dir, kind: .past, title: t, sub: parts.joined(separator: " · "), dot: .past, start: started, slug: slug,
@@ -283,7 +292,7 @@ enum PeopleNotes {
     static func undo(_ dir: String, _ n: Int) async -> String? {
         let r = await CLI.run(["after", "undo", "--call", dir, "--n", String(n)])
         Log.shared.event("people_undo", ["n": n, "ok": r.code == 0])
-        return r.code == 0 ? nil : (r.error ?? r.refused.first ?? "copilot after undo failed (\(r.code))")
+        return r.code == 0 ? nil : (r.error ?? r.refused.first ?? "Mimeet could not undo it (\(r.code)). Try again.")
     }
     /// Keeps only the ticked notes and preferences: the full proposal is saved once as pending_write.all.json, a person with
     /// nothing ticked is left out (their style point and open loops too: nothing about them is kept), then `after confirm`.
@@ -306,6 +315,6 @@ enum PeopleNotes {
         do { try writeJSONAtomic(out, dir + "/pending_write.json") } catch { return "Could not update the meeting folder: \(error.localizedDescription)" }
         let r = await CLI.run(["after", "confirm", "--call", dir])
         if r.code == 0 { let n = (r.json["kept"] as? [[String: Any]] ?? []).count; return "Kept, for \(n) \(n == 1 ? "person" : "people")." }
-        return "Not kept: \(r.error ?? r.refused.first ?? "copilot after confirm failed (\(r.code))")"
+        return "Not kept: \(r.error ?? r.refused.first ?? "Mimeet could not save it (\(r.code)). Try again.")"
     }
 }

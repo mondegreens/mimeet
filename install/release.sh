@@ -16,6 +16,7 @@ OUT=build/release; mkdir -p "$OUT"; DMG="$OUT/Mimeet-$VER.dmg"
 # nothing of this Mac's owner inside the app (the Ko-fi link is the one intended mention)
 bad=0
 if grep -rl --binary-files=text "$HOME" "$APP" >/dev/null 2>&1; then print -u2 "the app carries this Mac's home path:"; grep -rl --binary-files=text "$HOME" "$APP" | head >&2; bad=1; fi
+if grep -rl --binary-files=text "$PWD" "$APP" >/dev/null 2>&1; then print -u2 "the app carries the path of the folder it was built in:"; grep -rl --binary-files=text "$PWD" "$APP" | head >&2; bad=1; fi
 for pat in 'sk-ant-[A-Za-z0-9_-]{20,}' 'xi-api-key: *[a-f0-9]{20,}'; do
   if grep -rlE --binary-files=text "$pat" "$APP" >/dev/null 2>&1; then print -u2 "the app carries a key-looking string ($pat)"; bad=1; fi
 done

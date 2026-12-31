@@ -28,8 +28,8 @@ final class ControlChannelMessageTests: XCTestCase {
     }
 
     func testEveryCommandOfTheContractDecodesAndOnlyTheNativeOnesArePriority() throws {
-        let priority: Set<String> = ["voice_own", "voice_off", "voice_ptt", "recording_stop"]
-        for name in ["voice_status", "voice_speak", "voice_listen", "voice_own", "voice_off", "voice_ptt", "voice_replay", "recording_stop"] {
+        let priority: Set<String> = ["voice_own", "voice_off", "voice_ptt", "voice_live_volume", "recording_stop"]
+        for name in ["voice_status", "voice_speak", "voice_listen", "voice_own", "voice_off", "voice_ptt", "voice_live_volume", "voice_replay", "recording_stop"] {
             let command = try decode(VoiceControlCmd.self, obj(["v": 1, "type": "cmd", "id": "c", "cmd": name, "args": obj([:]),
                                                                 "expected_call_id": NSNull(), "expected_capture_instance": NSNull(),
                                                                 "control_seq": 1]))

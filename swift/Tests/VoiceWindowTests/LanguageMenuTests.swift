@@ -7,9 +7,9 @@ import XCTest
 @testable import copilot_bar
 
 @MainActor final class VoiceLanguageMenuTests: XCTestCase {
-    private static func lane(_ lane: VoiceLane, behindMs: Int64 = 0) -> LaneSnapshot {
+    private static func lane(_ lane: VoiceLane, behindMs: Int64 = 0, translating: Bool = false) -> LaneSnapshot {
         var backlog = LaneBacklog(); backlog.unrenderedMs = behindMs
-        return LaneSnapshot(lane: lane, requestedTarget: nil, audibleTarget: nil, targetGeneration: 0, state: lane == .speak ? .own : .off,
+        return LaneSnapshot(lane: lane, requestedTarget: nil, audibleTarget: nil, targetGeneration: 0, state: translating ? .translating : lane == .speak ? .own : .off,
                             selector: lane == .listen ? .original : nil, arbiter: lane == .speak ? .own : nil, pending: nil, cut: nil, backlog: backlog,
                             voice: LaneVoice(voiceId: "voice-1", preset: .auto, model: "model-1"), translatorModel: nil,
                             source: LaneSource(provider: "elevenlabs", ownerId: "lane", captureEpoch: 1, health: .ok),
@@ -75,6 +75,32 @@ import XCTest
         let changed = try rewrites(in: menus) { live.voiceOut = Self.state(uplink: .notBlackhole); settle(0.1) }
         XCTAssertGreaterThan(changed, 0, "what the menu lists did change")
         window.close()
+    }
+
+    // catches: the note stays when everything was said, or tells of the voice the person listens to
+    func testStillPlayingIsShownWhileAnythingOfTheTranslationIsLeft() {
+        XCTAssertTrue(VoiceOutSwitch.stillPlaying(Self.lane(.speak, behindMs: 700, translating: true)))
+        XCTAssertFalse(VoiceOutSwitch.stillPlaying(Self.lane(.speak, behindMs: 0, translating: true)))
+        XCTAssertFalse(VoiceOutSwitch.stillPlaying(Self.lane(.speak, behindMs: 700)), "Speak as is off")
+        XCTAssertFalse(VoiceOutSwitch.stillPlaying(Self.lane(.listen, behindMs: 700, translating: true)))
+    }
+
+    // catches: the pill is wider than the menu under it, and a click on its end does nothing
+    func testTheWholePillOpensItsMenu() throws {
+        let live = LiveStream(); live.voiceTargets = try Self.targets(["en", "fr"]); live.voiceTargetsReceived = true; live.voiceOut = Self.state()
+        let host = NSHostingView(rootView: VoiceOutSwitch(live: live, v: Self.state()).fixedSize()); host.frame.size = host.fittingSize
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.layoutIfNeeded(); settle(0.3); defer { window.close() }
+        let menus = popUps(host).map { $0.convert($0.bounds, to: host) }.sorted { $0.minX < $1.minX }
+        XCTAssertEqual(menus.count, 2)
+        let covered = menus.map(\.width).reduce(0, +)
+        XCTAssertGreaterThan(covered, host.bounds.width - 16, "\(menus) of \(host.bounds)")
+        XCTAssertTrue(menus.allSatisfy { $0.height >= 28 }, "\(menus)")
+        for menu in menus {
+            for at in [NSPoint(x: menu.midX, y: menu.midY), NSPoint(x: max(menu.minX, 0) + 12, y: menu.minY + 4), NSPoint(x: min(menu.maxX, host.bounds.maxX) - 12, y: menu.maxY - 4)] {
+                XCTAssertTrue(host.hitTest(host.convert(at, to: host.superview)) is NSPopUpButton, "a click at \(at) misses the menu")
+            }
+        }
     }
 
     // catches: the first level grows past a small laptop's screen (about 34 rows), and "More Languages" is under its edge

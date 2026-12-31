@@ -65,7 +65,7 @@ describe('soniox mock refuses what the real service refuses', () => {
     ['an idle timeout above the range', { idle_timeout_ms: 30000 }],
     ['a reference id over 256 characters', { client_reference_id: 'r'.repeat(257) }],
     ['a context over 8000 tokens', { context: { text: 'w'.repeat(40000) } }],
-    ['a field outside the planned profile', { enable_speaker_diarization: true }],
+    ['a field outside the planned profile', { enable_partial_punctuation: true }],
   ] as [string, Record<string, unknown>][]) {
     it(`refuses ${label}`, async () => {
       const mock = await start();

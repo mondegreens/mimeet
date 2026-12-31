@@ -83,7 +83,8 @@ final class CallMachine {
         let now = HostClock.ns()
         guard dirty || HostClock.since(lastRefresh, now: now) >= CallMachine.pollNs else { return }
         dirty = false; lastRefresh = now
-        cached = HAL.processes() + injectedProcs
+        // A test stand sees only its stand-in apps: a real call that is on while a test runs must not be recorded
+        cached = isTestMode ? injectedProcs : HAL.processes()
         let objs = Set(cached.map { $0.obj })
         for o in perProc.keys where !objs.contains(o) { perProc[o]?.forEach { HAL.unlisten($0, capture.ctl) }; perProc[o] = nil }
         for p in cached where p.obj < CallMachine.injectedObjBase && perProc[p.obj] == nil && capture.callApps.contains(where: { p.works(for: $0) }) {
@@ -109,6 +110,14 @@ final class CallMachine {
         return out
     }
 
+    /// Whether macOS reports sound output running for this call app, or, with no app, for any process but Mimeet's own. ctl queue.
+    func plays(_ app: String?) -> Bool {
+        let apps = observe()
+        if let app { return apps[app]?.1 ?? cached.contains { $0.works(for: app) && $0.output } }
+        let own = Set(capture.ownProcesses())
+        return cached.contains { $0.output && !own.contains($0.obj) }
+    }
+
     // ---- a call started by hand (no call app at all) ----
     /// The pseudo app of a call started by hand: there is no call app to watch, so it records the default microphone and all of
     /// the Mac's sound (the global tap, this app's own sound excluded). It adopts the first call app that holds the microphone and
@@ -117,9 +126,14 @@ final class CallMachine {
     static let manualApp = "manual"
     var isManual: Bool { current?.app == CallMachine.manualApp }
     /// Starts a call now (the window's Start now with no call running). Recording turns on for this call only. A call already
-    /// running (detected or by hand) is kept and its id returned: the window then joins it, as Start now always did. ctl queue.
+    /// running (detected or by hand) is kept and its id returned, so the window joins it. If it is not being recorded (the person
+    /// answered Not Now, then pressed Start Now), it is recorded from here on; a practice never records it. ctl queue.
     func startManual(by: String) -> (id: String, started: Bool) {
-        if let c = current, c.started || c.app == CallMachine.manualApp { return (c.callID, false) }
+        if let c = current, c.started || c.app == CallMachine.manualApp {
+            guard capture.session == nil || !capture.enabled, by != "practice" else { return (c.callID, false) }
+            capture.setEnabled(true, by: by, callID: c.callID, once: true)
+            return (c.callID, true)
+        }
         if current != nil { end(reason: "not_a_call") }        // a candidate still inside its 3 s: the call by hand wins
         // a call app in use right now is the call this recording is asked for, also when the person ended an earlier recording of it
         let held = observe().filter { $0.value.0 && $0.value.1 }.map(\.key)
@@ -344,6 +358,11 @@ final class CallMachine {
               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
         return o["call_id"] as? String
     }
+    /// The calls that may still go on: the live one, the one its app has just left, and the one a restarted capture will continue.
+    var continuable: Set<String> {
+        let left = lastLeft.flatMap { HostClock.since($0.at, now: HostClock.ns()) < limits.ns(limits.rejoinS) ? $0.callID : nil }
+        return Set([current?.callID, left, resumableCallID].compactMap { $0 })
+    }
     /// The app of the saved live call when it is still fresh (< 2 min): that app wins over the fixed order after a capture restart.
     private func peekLiveApp() -> String? {
         guard let d = try? Data(contentsOf: URL(fileURLWithPath: liveFile)), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
@@ -376,6 +395,7 @@ final class CallMachine {
         capture.holdWake(false)
         capture.clearCaptureState()
         capture.events.emit("call_ended", ["call_id": c.callID, "app_bundle_id": c.app, "pid": c.pids.first ?? 0, "reason": reason])
+        capture.removeEndedVoiceCalls(after: limits.rejoinS)
         // recording turned on for one call goes back to off once a real call ends (a 3-second "not a call" does not count)
         if c.started && capture.oneCall { capture.setEnabled(false, by: "one_call_done", callID: nil) }
     }

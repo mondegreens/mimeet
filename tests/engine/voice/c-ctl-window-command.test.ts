@@ -59,6 +59,12 @@ describe('window commands become capture requests', () => {
     assertRequest(windowCommand({ cmd: 'recording_stop' }), 'recording_stop', {});
   });
 
+  // catches: the slider moves and nothing changes, silence is taken for a missing value, or one voice's volume goes to the other
+  it('maps the volume of a live voice to a request for its lane, silence included', () => {
+    for (const lane of ['speak', 'listen']) for (const volume of [0, 0.35, 1])
+      assertRequest(windowCommand({ cmd: 'voice_live_volume', lane, volume }), 'voice_live_volume', { lane, volume });
+  });
+
   // catches: replay loses its lane or its interval
   it('maps Replay to a replay request with its lane and interval', () => {
     assertRequest(windowCommand({ cmd: 'voice_replay', lane: 'listen', interval_id: 'unit-9' }), 'voice_replay', { lane: 'listen', interval_id: 'unit-9' });
@@ -84,6 +90,12 @@ describe('a voice command with something missing is refused, never guessed', () 
     assertRefusedAsDecodeError({ cmd: 'voice_out_listen', reverse: true });
   });
 
+  // catches: a volume that is no volume is sent on and heard as a blast, or one with no lane sends the person's own voice to the others
+  it('refuses a volume that is missing, outside its range or for no lane', () => {
+    for (const volume of [undefined, '0.5', -0.1, 1.1, Number.NaN]) assertRefusedAsDecodeError({ cmd: 'voice_live_volume', lane: 'listen', volume });
+    for (const lane of [undefined, 'both']) assertRefusedAsDecodeError({ cmd: 'voice_live_volume', lane, volume: 0.5 });
+  });
+
   // catches: Replay without its lane or interval is sent on
   it('refuses Replay with no lane, no interval or a lane that does not exist', () => {
     assertRefusedAsDecodeError({ cmd: 'voice_replay', interval_id: 'unit-9' });
@@ -106,7 +118,7 @@ describe('only voice commands are taken out of the engine path', () => {
       { cmd: 'voice_out', value: 'own' }, { cmd: 'voice_out', value: 'english', target_lang: 'de' },
       { cmd: 'voice_out_listen', reverse: true, listen_lang: 'de' }, { cmd: 'voice_out_listen', reverse: false },
       { cmd: 'ptt_start' }, { cmd: 'ptt_release' }, { cmd: 'ptt', state: 'down' }, { cmd: 'recording_stop' },
-      { cmd: 'voice_replay', lane: 'speak', interval_id: 'unit-1' },
+      { cmd: 'voice_replay', lane: 'speak', interval_id: 'unit-1' }, { cmd: 'voice_live_volume', lane: 'speak', volume: 0 },
     ];
     for (const command of voiceCommands) assert.notEqual(windowCommand(command), null, `${JSON.stringify(command)} must not go to the engine`);
   });

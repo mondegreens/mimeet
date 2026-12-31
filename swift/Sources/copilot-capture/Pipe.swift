@@ -10,6 +10,9 @@ final class ChannelPipe {
     let ring: RingWriter
     let mirror: RingWriter?            // mic_raw: the raw mic; mic gets it cleaned when echo cancellation runs
     let spsc: OpaquePointer
+    /// The worker waits while the sound is opened again under way: up to 3 s for a Bluetooth headset (`HeadsetRest`) and over 2 s for
+    /// macOS's voice processing. What the call says meanwhile is kept here; a full queue drops it.
+    static let queueSeconds = 8
     let marks: Marks
     var inRate: Double = 48_000
     private var converter: AVAudioConverter?
@@ -62,7 +65,7 @@ final class ChannelPipe {
 
     init(channel: Channel, ring: RingWriter, mirror: RingWriter?, marks: Marks) {
         self.channel = channel; self.ring = ring; self.mirror = mirror; self.marks = marks
-        spsc = mc_spsc_create(48_000 * 2, 4096)!   // 2 s at 48 kHz
+        spsc = mc_spsc_create(48_000 * Self.queueSeconds, 4096)!
     }
 
     /// Called when the channel's source (re)starts. `continuing` = padding applies (rebuild); else a reanchor.

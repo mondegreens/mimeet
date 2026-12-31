@@ -2,8 +2,8 @@ import XCTest
 import CAtomics
 @testable import copilot_capture
 
-/// Each destination renders exactly one program: the headphones the original or the interpreted Listen program, never
-/// both, and the conference line only what its arbiter selects, never Listen audio.
+/// Each destination renders what is selected for it: the headphones the original, or the interpreted Listen program with the original
+/// quietly underneath, and the conference line only what its arbiter selects, never Listen audio.
 final class OneProgramPerDestinationTests: XCTestCase {
     private let originalLevel: Float = 0.25
     private let ownLevel: Float = 0.125
@@ -42,21 +42,23 @@ final class OneProgramPerDestinationTests: XCTestCase {
         }
     }
 
-    func testListenPlaysOnlyTheInterpretedProgramWhileItIsSelectedAndNeverTheSumWithTheOriginal() throws {
+    func testListenPlaysTheInterpretedProgramWithTheOriginalQuietlyUnderIt() throws {
         try fixture.setListen(interpretedProgram())
-        for block in 0..<10 {
+        for block in 0..<30 {
             refillLiveSources()
-            assertAll(fixture.renderListen(), equal: interpretedLevel, "block \(block)")
+            let heard = fixture.renderListen()
+            if block >= 16 { assertAll(heard, equal: interpretedLevel + originalLevel * OriginalUnderneath.under, "block \(block)") }
         }
     }
 
-    func testSwitchingListenBackAndForthNeverPlaysTwoProgramsInOneBlock() throws {
+    func testSwitchingListenBackAndForthKeepsTheOriginalWithoutAGap() throws {
         let programs = [try originalProgram(), try interpretedProgram(), try originalProgram(), try interpretedProgram(), try originalProgram()]
-        let levels = [originalLevel, interpretedLevel, originalLevel, interpretedLevel, originalLevel]
+        let translated = [false, true, false, true, false]
         for (index, program) in programs.enumerated() {
             try fixture.setListen(program)
             refillLiveSources()
-            assertAll(fixture.renderListen(), equal: levels[index], "block \(index)")
+            let live = fixture.renderListen().map { $0 - (translated[index] ? interpretedLevel : 0) }
+            XCTAssertGreaterThan(live.min()!, originalLevel * 0.9, "block \(index)"); XCTAssertLessThanOrEqual(live.max()!, originalLevel + 1e-6, "block \(index)")
         }
     }
 

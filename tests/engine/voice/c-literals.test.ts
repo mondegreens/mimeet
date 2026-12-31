@@ -144,6 +144,22 @@ describe('speech text is the verbatim text with each delimiter replaced by its s
   }
 });
 
+describe('one word said several times in a row is spoken in one breath', () => {
+  for (const [label, target, speech] of [
+    ['a row of short answers', 'Да. Да. Да. Ну, у тебя много всего происходило.', 'Да, Да, Да. Ну, у тебя много всего происходило.'],
+    ['a row whose words differ in their first letter only', 'Yes, yes. Yes. Yes.', 'Yes, yes, Yes, Yes.'],
+    ['a word of one letter', 'И. И. И.', 'И, И, И.'],
+    ['a script with its own full stop', '是。是。是。', '是，是，是。'],
+  ] as [string, string, string][]) it(`keeps every word of ${label}, without a sentence's pause between them`, () => {
+    const result = represent(target);
+    assert.equal(result.speech_text, speech);
+    assert.equal(result.target_text, target, 'the text a person reads stays as it was translated');
+    assert.deepEqual((result.representation_map as { kind: string }[]).map((entry) => entry.kind), ['spoken_form']);
+  });
+  for (const text of ['Да. Нет. Да.', 'Да? Да! Да...', 'J. J. Abrams called.', 'He read A. A. Milne.', 'И. И. Иванов', 'It costs 5. 5. 5 again', 'That is it. It is late.', 'I know. Nowhere. Now.'])
+    it(`leaves "${text}" alone`, () => { assert.equal(represent(text).speech_text, text); });
+});
+
 describe('a translation is doubted when it changed a number or a glossary term, never for writing it another way', () => {
   const doubt = (source: string, target: string, glossary: string[] = []): string | null =>
     (exported(literals, 'literalDoubt') as (s: string, t: string, g: string[]) => string | null)(source, target, glossary);
@@ -163,11 +179,12 @@ describe('a translation is doubted when it changed a number or a glossary term, 
     ['a trailing zero', 'Версия 2,50', 'Version 2.5'],
     ['an ambiguous date kept as written', 'Дата 03/04', 'The date is 03/04'],
     ['no numbers at all', 'Привет', 'Hello'],
+    ['a number written in words', 'Half past 6 is fine', 'Halb sieben passt'],
+    ['one number in digits and one in words', 'He starts at 6, so half past 6', 'Er fängt um 6 an, also halb sieben'],
   ] as [string, string, string][]) it(`accepts ${label}`, () => { assert.equal(doubt(source, target), null); });
 
   for (const [label, source, target] of [
     ['a changed time', 'Встречаемся в 14:30', 'We meet at 4:30'],
-    ['a dropped number', 'Мы заплатим 250', 'We will pay'],
     ['an added number', 'Мы заплатим', 'We will pay 250'],
     ['another value', 'Это стоит 1 000', 'It costs 10,000'],
     ['a lost decimal point', 'Рост 1,5 процента', 'A growth of 15 percent'],
@@ -175,10 +192,29 @@ describe('a translation is doubted when it changed a number or a glossary term, 
     ['a date rewritten in another form', 'Дата 03/04', 'The date is April 3'],
   ] as [string, string, string][]) it(`doubts ${label}`, () => { assert.equal(doubt(source, target), 'numbers'); });
 
+  // catches: a number written in words counts as another number, or another number as one written in words
+  it('tells another number from one that may be there in words', () => {
+    const another = exported(literals, 'holdsAnotherNumber') as (s: string, t: string) => boolean;
+    for (const [source, target] of [['Half past 6', 'Halb sieben'], ['10 past 3', 'las tres y diez'], ['at 6, so half past 6', 'um 6, also halb sieben'], ['1 000', '1,000'], ['Hello', 'Hallo']]) assert.equal(another(source!, target!), false, target);
+    for (const [source, target] of [['Half past 6', 'Halb 7'], ['15 euros', '50 Euro'], ['We will pay', 'Wir zahlen 250'], ['5 and 6', '5 und 5']]) assert.equal(another(source!, target!), true, target);
+  });
+
   it('doubts a target without a glossary term the source holds, and asks for no other term', () => {
     assert.equal(doubt('Мы встретимся в Acme Labs', 'We will meet at the lab', ['Acme Labs']), 'names');
     assert.equal(doubt('Мы встретимся в Acme Labs', 'We will meet at Acme Labs', ['Acme Labs']), null);
     assert.equal(doubt('Привет', 'Hello', ['Acme Labs']), null);
+  });
+
+  // catches: a name is looked for inside other words ("Mark" in "Markt")
+  it('finds a name only as a whole word of the source', () => {
+    assert.equal(doubt('Der Markt ist offen', 'The market is open', ['Mark']), null);
+    assert.equal(doubt('das Maximum', 'the maximum', ['Max']), null);
+    assert.equal(doubt('Mark, bist du da?', 'Are you there?', ['Mark']), 'names');
+    assert.equal(doubt('(Mark) ist da', 'He is here', ['Mark']), 'names');
+  });
+  it('finds a name in a script that has no spaces between words', () => {
+    assert.equal(doubt('昨日田中さんに会いました', 'I met them yesterday', ['田中']), 'names');
+    assert.equal(doubt('昨日Annaさんに会いました', 'I met them yesterday', ['Anna']), 'names');
   });
 
   it('stays fast on a long text full of numbers', () => {

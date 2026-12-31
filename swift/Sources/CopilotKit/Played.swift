@@ -11,7 +11,10 @@ public enum PlayedLayout {
     public static let header = 64
     public static let capacity = 160_000                  // 10 s at 16 kHz: capture reads within the last 100 ms
     public static let size = header + capacity * 2
-    public static var path: String { Paths.mc + "/run/listen-played.buf" }
+    /// How far from the last write a moment can still have a sample in the file: its whole length, and one more for a write in progress.
+    static let reachNs: Int64 = 2 * Int64(capacity) * 1_000_000_000 / 16_000
+    public static let name = "listen-played.buf"
+    public static var path: String { Paths.mc + "/run/" + name }
 }
 
 public final class PlayedBuffer {
@@ -57,12 +60,15 @@ public final class PlayedBuffer {
     }
 
     /// Reader: the samples that played from `ns` on (zeros where nothing played, or not yet written); returns how many were in
-    /// the file. 0 also when the writer kept writing during every try (a frame without the reference, never a wrong one).
+    /// the file. 0 also when the file is an old one, or the writer kept writing during every try (a frame without the reference, never a
+    /// wrong one).
     @discardableResult public func read(atNs ns: UInt64, into out: UnsafeMutablePointer<Int16>, _ n: Int) -> Int {
         for _ in 0..<4 {
             let s1 = mc_load_acquire_u64(p64(8))
             if s1 & 1 == 1 { continue }
             let wi = Int64(mc_load_acquire_u64(p64(16))), aS = Int64(mc_load_relaxed_u64(p64(24))), aN = Int64(mc_load_relaxed_u64(p64(32)))
+            // a file left by a player that is gone holds nothing for this moment, and days in nanoseconds times the rate overflow
+            guard abs(Int64(ns) - aN) <= PlayedLayout.reachNs else { break }
             let start = aS + (Int64(ns) - aN) * 16_000 / 1_000_000_000
             let lo = max(0, wi - Int64(PlayedLayout.capacity))
             var have = 0

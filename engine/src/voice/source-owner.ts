@@ -25,9 +25,10 @@ import {
   type ScribeSnapshot, type SourceDrainResult, type SourceFinal, type SourceHealth, type SourceKind, type SourceRef, type UsageRecord,
   type VoiceLane, type VoiceTunables,
 } from './interfaces.ts';
-import type { ProviderCommitted, ProviderMetadata, WireChunk } from './source-events.ts';
+import type { ProviderClause, ProviderCommitted, ProviderMetadata, ProviderPartial, WireChunk } from './source-events.ts';
 import type { Recognizer } from '../speech/recognizers/recognizer.ts';
 import { ScribeRecognizer } from '../speech/recognizers/scribe.ts';
+import { langBase } from '../speech/lang.ts';
 import { SonioxRecognizer } from '../speech/recognizers/soniox.ts';
 import { FluxRecognizer } from '../speech/recognizers/flux.ts';
 import { WireReplay } from '../speech/recognizers/wire-replay.ts';
@@ -43,18 +44,25 @@ export interface SourceSink {
   timingUnknown(lane: VoiceLane, key: FinalKey): void;
   /** whether a unit from this final already has rendered frames (a content conflict then never replaces it) */
   isAudible(key: FinalKey): boolean;
-  partial(lane: VoiceLane, payload: { source_kind: SourceKind; text: string; language: string | null }): void;
+  /** `inClauses`: this session tells the phrase's finished clauses, so nothing has to be guessed from the open text */
+  partial(lane: VoiceLane, payload: { source_kind: SourceKind; text: string; language: string | null }, inClauses?: boolean): void;
+  /** a finished clause of the open phrase: its words are the final's, and the person is still speaking */
+  clause?(lane: VoiceLane, clause: SourceClause): void;
   /** the speaker paused with this text open: likely the whole phrase, still only a draft */
   paused?(lane: VoiceLane, text: string, language: string | null): void;
+  /** the open text was closed without words: no final comes for it */
+  phraseEmpty?(lane: VoiceLane): void;
   status(lane: VoiceLane, source: { provider: string; owner_id: string; capture_epoch: number; health: SourceHealth }): void;
   fault(lane: VoiceLane, reason: string, interval?: SampleRange): void;
   /** recognition works again: these reasons, reported as faults before, no longer hold */
   recovered(lane: VoiceLane, reasons: readonly string[]): void;
   /** an observation that is not a fault: an empty commit, a dropped malformed provider item, a session's cold start */
-  health(lane: VoiceLane, observation: { reason: string; provider: string; detail?: string; cold_start_ms?: number; cold?: boolean }): void;
+  health(lane: VoiceLane, observation: { reason: string; provider: string; detail?: string; cold_start_ms?: number; cold?: boolean; chosen?: boolean }): void;
   /** the lane's source audio as it is read (mono 16-bit at `sampleRate`), for evidence such as the speaker's pitch; never stored */
   audio?(lane: VoiceLane, pcm: Int16Array, sampleRate: number): void;
 }
+/** Words that can no longer change: exactly those the phrase's final will hold from its character `from` on. */
+export type SourceClause = { provider_session: string; text: string; from: number; language: string | null; source_ref: SourceRef; range: SampleRange };
 export type SourcePathOptions = {
   callId: string; captureInstance: string; mc: string; buildSha: string;
   tunables: VoiceTunables; journal: JournalPort; outbox: SourceOutbox; sink: SourceSink;
@@ -65,6 +73,10 @@ export type SourcePathOptions = {
   keyterms: () => string[];
   /** call context for Soniox's start request */
   context: () => { general: { key: string; value: string }[]; text: string; terms: string[] } | null;
+  /** the language this lane is being translated into now by the way that can follow clauses, else null */
+  interpretingInto?: (lane: VoiceLane) => string | null;
+  /** the languages this lane's speech is expected in, where a phrase marked with the wrong one of them does no harm; else none */
+  expecting?: (lane: VoiceLane) => readonly string[];
 };
 
 /** Journal errors that mean pressure on this lane only: the lane pauses and recovers from retained input. */
@@ -76,6 +88,12 @@ const LANE_OWNER = 'lane';
 const POLL_MS = 20;
 const CHUNKS_PER_POLL = 10;
 const TICK_MS = 250;
+/** Speech heard since the text last changed, from which on it is more than the tail of the last word. */
+const UNTOLD_SPEECH_MS = 1000;
+/** Words told this long after they were said are late: the log then says where the time went. */
+const LATE_WORDS_MS = 1500;
+/** So many clauses may wait for the finals before them to be written down. */
+const BEHIND_FINALS_KEPT = 64;
 /** Backlog a new session may be sent at once: starting at the oldest kept audio, it must get ahead of the moving retention window. */
 const BACKLOG_START_MS = 1000;
 const SESSION_HISTORY = 64;
@@ -86,6 +104,15 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  *  Soniox does not publish. */
 const sonioxHints = (languages: readonly string[]): string[] =>
   languages.flatMap((tag) => recognitionCapability('soniox', tag).vendor ?? []);
+/** The wait before a failing interpreting service is tried again doubles this many times. */
+const INTERPRETER_BACKOFF_DOUBLINGS = 5;
+/** A first word or two may be taken for another language: this many letters are enough to tell the recognizer which one it hears. */
+const LANGUAGE_TOLD_BY = 12;
+/** A single phrase is taken for a neighbouring language now and then; two in a row are in it. */
+const PHRASES_IN_ANOTHER_LANGUAGE = 2;
+/** The languages one side may mix; more would tell the service nothing. */
+const LANGUAGES_OF_A_SIDE = 3;
+const lettersIn = (text: string): number => text.match(/\p{L}/gu)?.length ?? 0;
 const intersect = (a: SampleRange, b: SampleRange): SampleRange | null => {
   const first = Math.max(a.first, b.first), end = Math.min(a.end_exclusive, b.end_exclusive);
   return end > first ? { first, end_exclusive: end } : null;
@@ -103,10 +130,21 @@ type Session = {
   uncertain: { key: FinalKey; range: SampleRange }[];
   /** commit order → final key, for joining later metadata */
   commits: Map<number, FinalKey>;
-  openText: string; partialChangedMs: number;
+  openText: string;
+  /** the open phrase had words, even if its text is empty by now */
+  wordsOpen: boolean;
+  partialChangedMs: number;
+  /** speech since then waits for this session's words: earlier than its opening when it hears again what another one left unfinished */
+  owedSinceMs: number;
+  /** when its last phrase came, or when it opened */
+  committedAtMs: number;
   /** when this session was last asked to finish a phrase whose text stood still */
   finishAskedMs: number;
   lastFinal: FinalKey | null; finishing: boolean;
+  /** it writes the same words over and over: another session takes over once what it said before them is durable */
+  looped: boolean;
+  /** the languages it was told to expect */
+  hints: readonly string[];
   /** the owner closed it: its socket events no longer steer the lane, while commits already on their way are still journaled */
   abandoned: boolean;
   /** the provider state to persist at the next checkpoint */
@@ -117,8 +155,16 @@ type Session = {
   sentAt: { ms: number; sample: number }[];
   /** commits received and not yet journaled */
   commitsInWork: number;
+  /** open words that came after a phrase whose final is still on its way, the newest of them */
+  openWaits: ProviderPartial | null;
+  /** how much of the next phrases waits behind finals */
+  behindFinals: number;
   /** the keyterms the provider was last given */
   keyterms: string;
+  /** the provider's code of the language it was opened to interpret into */
+  into: string | null;
+  /** the languages Scribe was told to expect, as one text to compare by */
+  expected: string;
 };
 /** An interval a replaced session may have committed words in; `dead` null is a previous worker's unconfirmed interval. */
 type Overlap = { range: SampleRange; dead: Session | null };
@@ -149,6 +195,8 @@ export class SourceLane {
   private nextAttemptMs = 0;
   /** where the lane's audio was last sent again because a session heard it and gave no phrase: never sent a third time */
   private resentFrom: number | null = null;
+  /** the last word before the latest loop */
+  private loopedAt: number | null = null;
   private work: Promise<void> = Promise.resolve();
   private queued = 0;
   private paused: string | null = null;
@@ -156,6 +204,12 @@ export class SourceLane {
   private checkpointDirty = false;
   private readonly snapshotRevisions = new Map<string, number>();
   private localCovered = -1;
+  /** the languages this side was heard to speak, the latest first */
+  private heardLanguages: string[] = [];
+  /** another language than those, and how many phrases in a row were in it */
+  private newLanguage: { tag: string; phrases: number } | null = null;
+  /** a session told the known languages stopped in the middle of speech: the next phrase may show another one by itself */
+  private languageInDoubt = false;
   /** where the next session starts when a replacement could not open at once, and the handoff it completes */
   private nextFrom: number | null = null;
   private pendingHandoff: { from: string; boundary: number; why: string; epoch: number; oldEnd: number } | null = null;
@@ -167,12 +221,17 @@ export class SourceLane {
   private spoken: { endMs: number; ms: number }[] = [];
   /** sessions in a row that heard speech and gave no words */
   private deafInARow = 0;
+  /** how often the interpreting service was given up since it last gave a phrase */
+  private interpreterFailures = 0;
   /** why recognition was reported as not working, until it works again */
   private readonly outages = new Set<string>();
   private stopping = false;
   private callEnded = false;
   private health: SourceHealth = 'ok';
-  constructor(kind: SourceKind, o: SourcePathOptions, local: LocalRecovery | null) {
+  /** the languages heard from the other side of the call */
+  private readonly otherSide: () => readonly string[];
+  constructor(kind: SourceKind, o: SourcePathOptions, local: LocalRecovery | null, otherSide: () => readonly string[]) {
+    this.otherSide = otherSide;
     this.kind = kind; this.lane = LANE_OF_SOURCE[kind]; this.o = o; this.t = o.tunables; this.local = local;
     this.feed = new SourceFeed({ kind, file: ringPaths.master(o.mc, kind), callId: o.callId, captureInstance: o.captureInstance, chunksPerPoll: CHUNKS_PER_POLL, pollMs: POLL_MS });
     this.feed.on('chunk', ({ chunk, pcm, ref }) => { this.onChunk(chunk, ref); if (!this.stopping) this.o.sink.audio?.(this.lane, pcm, ref.sample_rate); });
@@ -289,7 +348,47 @@ export class SourceLane {
     const keys = this.o.keys(), now = Date.now();
     for (const [p, until] of this.unavailable) if (now >= until) this.unavailable.delete(p);
     return resolveSource({ kind: this.kind, tunables: this.t, keys: { elevenlabs: !!keys.elevenlabs, soniox: !!keys.soniox, deepgram: !!keys.deepgram },
-      languages: this.t.speech.languages, unavailable: new Set(this.unavailable.keys()), capabilities: this.o.capabilities });
+      languages: this.t.speech.languages, unavailable: new Set(this.unavailable.keys()), capabilities: this.o.capabilities,
+      interpreter: this.interpretation() ? 'soniox' : null });
+  }
+  /** How a session follows this lane clause by clause: into the target, hearing the languages the call names and those this side
+   *  spoke or, before it spoke, the one the other side is translated into for it. Null while the lane is not translated, while
+   *  its language is not known (told none, the service takes a language for a neighbouring one) and for one it does not list. */
+  private interpretation(): { into: string; hints: string[] } | null {
+    const target = this.o.interpretingInto?.(this.lane), into = target ? recognitionCapability('soniox', target).vendor : null;
+    if (!target || !into) return null;
+    const other = this.o.interpretingInto?.(LANE_OF_SOURCE[this.kind === 'mic' ? 'remote' : 'mic']) ?? null;
+    const named = this.t.speech.languages;
+    const known = named.length ? [...new Set([...named, ...this.heardLanguages.filter((l) => sonioxHints([l]).length)])] : this.heardLanguages;
+    const spoken = known.length ? known : [other].filter((l) => l !== null);
+    const hints = sonioxHints(spoken);
+    return hints.length && hints.length === spoken.length && hints.some((h) => h !== into) ? { into, hints } : null;
+  }
+  /** What Scribe is told to expect: the languages known of this lane and those the other side speaks, since a person answers in them.
+   *  None before the other side was heard, or when Scribe does not list one of them. */
+  private expected(): string[] {
+    const known = this.o.expecting?.(this.lane) ?? [], spoken = known.length ? this.otherSide() : [];
+    const named = [...new Set([...spoken, ...known].map(langBase))];
+    return spoken.length && named.length > 1 && named.every((l) => recognitionCapability('elevenlabs', l).vendor) ? named : [];
+  }
+  private hintsFor(): string[] { return this.interpretation()?.hints ?? sonioxHints(this.t.speech.languages); }
+  /** Moves the lane to a session that follows its translation, or back. Speech is heard again by the new session from the last
+   *  word known to be committed, so the change needs no pause; in a quiet moment there is nothing to hear again. */
+  private followTranslation(s: Session, now: number): void {
+    const target = this.o.interpretingInto?.(this.lane) ?? null, wanted = target ? recognitionCapability('soniox', target).vendor : null;
+    const quiet = !s.openText.trim() && now - s.partialChangedMs >= this.t.source.quiet_boundary_ms;
+    // told the wrong language, the service hears worse and falls into loops: it is told anew in the next pause
+    if (wanted && s.into === wanted && quiet && this.interpretation()?.hints.some((h) => !s.hints.includes(h))) { this.handoff('language_changed', s.nextSample, false); return; }
+    if (s.into === wanted) {
+      if (s.provider === 'elevenlabs' && quiet && s.expected !== this.expected().join()) this.handoff('language_changed', s.nextSample, false);
+      return;
+    }
+    if (wanted ? this.choose().reason !== 'interprets_along' : !quiet) return;
+    if (quiet) { this.handoff('translation_changed', s.nextSample, false); return; }
+    // audio the new session would need is no longer kept: the phrase is finished where it began
+    if ((this.replay?.oldest ?? 0) > s.committedThrough) return;
+    if (s.commitsInWork > 0 || [...this.recent.values()].some((r) => r.session === s && r.deadlineMs !== null)) return;
+    this.handoff('translation_changed', null, false);
   }
   private ensureSession(from: number, cold: boolean): void {
     if (this.stopping || this.paused || !this.ref || Date.now() < this.nextAttemptMs) return;
@@ -302,10 +401,12 @@ export class SourceLane {
   private open(provider: CloudProvider | 'local', from: number, cold: boolean, role: UsageRecord['role']): Session {
     const ref = this.ref!;
     const s: Session = { ownerId: `${provider}:${randomUUID()}`, provider, rec: null, ref, startSample: from, nextSample: from, fenceAt: null,
-      ready: provider === 'local', readyMs: 0, openedMs: Date.now(), cold, role, committedThrough: from, uncertain: [], commits: new Map(), openText: '',
-      partialChangedMs: Date.now(), finishAskedMs: 0, lastFinal: null, finishing: false, abandoned: false, state: null,
-      sendBudgetMs: 0, lastPumpMs: Date.now(), sentAt: [], commitsInWork: 0, keyterms: JSON.stringify(this.o.keyterms()) };
-    if (provider !== 'local') s.rec = this.recognizer(provider, ref, from);
+      ready: provider === 'local', readyMs: 0, openedMs: Date.now(), cold, role, committedThrough: from, uncertain: [], commits: new Map(), openText: '', wordsOpen: false,
+      partialChangedMs: Date.now(), owedSinceMs: Date.now(), committedAtMs: Date.now(), finishAskedMs: 0, lastFinal: null, finishing: false, looped: false, hints: provider === 'soniox' ? this.hintsFor() : [], abandoned: false, state: null,
+      sendBudgetMs: 0, lastPumpMs: Date.now(), sentAt: [], commitsInWork: 0, openWaits: null, behindFinals: 0, keyterms: JSON.stringify(this.o.keyterms()), into: provider === 'soniox' ? this.interpretation()?.into ?? null : null,
+      expected: provider === 'elevenlabs' ? this.expected().join() : '' };
+    if (s.into) this.o.sink.health(this.lane, { reason: 'session_opening', provider, chosen: true });
+    if (provider !== 'local') s.rec = this.recognizer(provider, ref, from, s.into);
     this.current = s; this.nextFrom = null;
     const handoff = this.pendingHandoff;
     if (handoff) { this.pendingHandoff = null; this.enqueue(() => this.recordHandoff(handoff.from, s.ownerId, from, handoff.why, handoff.epoch, handoff.oldEnd)); }
@@ -314,14 +415,14 @@ export class SourceLane {
     s.rec.open().catch((error: unknown) => this.sessionFailed(s, reasonOf(error), String(error instanceof Error ? error.message : error)));
     return s;
   }
-  private recognizer(provider: CloudProvider, ref: SourceRef, from: number): Recognizer {
+  private recognizer(provider: CloudProvider, ref: SourceRef, from: number, into: string | null): Recognizer {
     const key = this.o.keys()[provider] ?? '', t = this.t;
     if (!key) throw new InterfaceError('key_missing', provider);
     const common = { url: t.speech.urls[provider], key, startSample: from, sampleRate: ref.sample_rate, openTimeoutMs: t.source.open_timeout_ms };
-    if (provider === 'elevenlabs') return new ScribeRecognizer({ ...common, profile: scribeProfile(t), pieceAfterMs: t.source.piece_after_ms, keyterms: this.o.keyterms(),
+    if (provider === 'elevenlabs') return new ScribeRecognizer({ ...common, profile: scribeProfile(t), pieceAfterMs: t.source.piece_after_ms, keyterms: this.o.keyterms(), languages: this.expected(),
       pingEveryMs: t.source.network_deadline_ms / 3, pendingMetadata: t.source.pending_metadata });
-    if (provider === 'soniox') return new SonioxRecognizer({ ...common, profile: sonioxProfile(t), languageHints: sonioxHints(t.speech.languages),
-      context: this.o.context(), clientReferenceId: `${this.o.callId}:${this.kind}`, retentionMs: t.source.wire_replay_ms });
+    if (provider === 'soniox') return new SonioxRecognizer({ ...common, profile: sonioxProfile(t), languageHints: this.hintsFor(),
+      translateTo: into, twoVoices: this.kind === 'remote', context: this.o.context(), clientReferenceId: `${this.o.callId}:${this.kind}`, retentionMs: t.source.wire_replay_ms });
     return new FluxRecognizer({ ...common, profile: fluxProfile(t), pingEveryMs: t.source.network_deadline_ms / 3,
       model: t.speech.languages.length && t.speech.languages.every((l) => parseTarget(l)?.base === 'en') ? 'flux-general-en' : 'flux-general-multi' });
   }
@@ -331,18 +432,26 @@ export class SourceLane {
       // the back-off resets only once this session has carried words (its first commit): a service that closes each new session
       // right after it opens (a concurrency limit) would otherwise get a fresh connection several times a second
       s.ready = true; s.readyMs = s.lastPumpMs = Date.now(); s.sendBudgetMs = BACKLOG_START_MS; this.setHealth('ok');
-      this.o.sink.health(this.lane, { reason: 'session_ready', provider: s.provider, cold_start_ms, cold: s.cold });
+      this.o.sink.health(this.lane, { reason: 'session_ready', provider: s.provider, cold_start_ms, cold: s.cold, ...(s.into ? { chosen: true } : {}) });
       this.syncKeyterms(s);
       this.pump(s); this.status();
     });
     rec.on('partial', (p) => {
-      if (p.text !== s.openText) { s.openText = p.text; s.partialChangedMs = Date.now(); }
-      if (s === this.current) this.o.sink.partial(this.lane, { source_kind: this.kind, text: p.text, language: p.language_code });
+      if (p.text !== s.openText) { s.openText = p.text; s.partialChangedMs = s.owedSinceMs = Date.now(); }
+      if (p.text.trim()) s.wordsOpen = true;
+      this.onOpenWords(s, p);
     });
+    rec.on('clause', (c) => this.onClause(s, c));
     rec.on('paused', (p) => { if (s === this.current) this.o.sink.paused?.(this.lane, p.text, p.language_code); });
-    const phraseClosed = () => { s.openText = ''; s.partialChangedMs = Date.now(); };
-    rec.on('committed', (c) => { phraseClosed(); this.onCommitted(s, c); });
-    rec.on('closed_empty', phraseClosed);
+    const phraseClosed = () => { s.openText = ''; s.wordsOpen = false; s.partialChangedMs = s.owedSinceMs = Date.now(); };
+    rec.on('committed', (c) => { phraseClosed(); s.committedAtMs = Date.now(); s.openWaits = null; this.onCommitted(s, c); });
+    rec.on('closed_empty', () => {
+      // the service may end a phrase by itself just as it is asked to: the second end closes nothing, and the phrase's final, still on its
+      // way through the journal, must find what was already said of it
+      const alreadyEnded = s.commitsInWork > 0 && !s.wordsOpen;
+      phraseClosed();
+      if (s === this.current && !alreadyEnded) this.o.sink.phraseEmpty?.(this.lane);
+    });
     rec.on('metadata', (m) => this.onMetadata(s, m));
     rec.on('speakers_merged', (m) => { const last = s.lastFinal; if (last) this.onSpeakersMerged(last, m.from_speaker_id, m.to_speaker_id); });
     rec.on('health', (h) => {
@@ -353,6 +462,11 @@ export class SourceLane {
       this.o.sink.health(this.lane, { reason: h.reason, provider: s.provider, ...(h.detail ? { detail: h.detail } : {}) });
     });
     rec.on('state', (st) => { s.state = { key: st.key, payload: st.payload as Record<string, unknown> }; this.checkpointDirty = true; });
+    rec.on('looped', () => {
+      s.looped = true;
+      this.o.sink.health(this.lane, { reason: 'word_loop', provider: s.provider });
+      if (s === this.current) this.leaveLoop(s); else if (this.draining.has(s)) this.drainFault(s, 'word_loop');
+    });
     rec.on('vendor_error', (e) => { if (s.abandoned) return; if (e.fatal) this.sessionFailed(s, e.type, e.message); else this.setHealth('degraded'); });
     rec.on('drained', () => this.sessionDrained(s));
     rec.on('closed', (c) => {
@@ -361,6 +475,44 @@ export class SourceLane {
       if (s.rec instanceof SonioxRecognizer) { void s.rec.resume().then((ok) => { if (!ok) this.sessionFailed(s, 'reconnect_failed', `closed_${c.code}`); }); return; }
       this.sessionFailed(s, 'recognizer_down', `closed_${c.code}`);
     });
+  }
+  /** Words that come late leave a line in the log: how much sound was not sent yet, how much the service had not gone through, and
+   *  how old the session is. The time since they were said is counted in samples, so no clock has to agree with another. */
+  private noteLate(s: Session, end: number): void {
+    const written = this.feed.captureEpoch === s.ref.capture_epoch ? this.feed.header?.writeIndex ?? 0 : 0, ms = (samples: number) => Math.round(samples * 1000 / s.ref.sample_rate);
+    if (!written || ms(written - end) < LATE_WORDS_MS) return;
+    this.o.sink.health(this.lane, { reason: 'words_late', provider: s.provider,
+      detail: `late_ms=${ms(written - end)} unsent_ms=${ms(Math.max(0, written - s.nextSample))} unheard_ms=${s.rec?.unheardMs ?? 'unknown'} session_ms=${Date.now() - s.readyMs}` });
+  }
+  /** The words of the next phrase, told only after the final of the one before: the listener's voice counts what was said by phrases. */
+  private onOpenWords(s: Session, p: ProviderPartial): void {
+    const tell = (words: ProviderPartial): void => { if (s === this.current) this.o.sink.partial(this.lane, { source_kind: this.kind, text: words.text, language: words.language_code }, s.into !== null); };
+    if (s.openWaits) { Object.assign(s.openWaits, p); return; }
+    const words = { ...p };
+    if (!this.afterFinals(s, () => { if (s.openWaits === words) s.openWaits = null; tell(words); })) s.openWaits = words;
+  }
+  /** Beyond the bound a clause is left to its phrase's final, which says what was not said. */
+  private onClause(s: Session, c: ProviderClause): void { if (s.behindFinals < BEHIND_FINALS_KEPT) this.afterFinals(s, () => this.tellClause(s, c)); }
+  /** Tells now when no final of the session is on its way, and else in its turn after them; whether it was told now. */
+  private afterFinals(s: Session, tell: () => void): boolean {
+    if (s.commitsInWork === 0 && s.behindFinals === 0) { tell(); return true; }
+    s.behindFinals++;
+    this.work = this.work.then(() => this.run(async () => { s.behindFinals--; tell(); }));
+    return false;
+  }
+  /** Words a replaced session may already have given are left to the final, which knows how to leave them out. */
+  private tellClause(s: Session, c: ProviderClause): void {
+    if (s !== this.current || this.callEnded) return;
+    const range = { first: s.rec!.sampleAt(c.start_s), end_exclusive: s.rec!.sampleAt(c.end_s) };
+    this.noteLate(s, range.end_exclusive);
+    if (this.overlapFor(s, range)) return;
+    this.o.sink.clause?.(this.lane, { provider_session: c.provider_session, text: c.text, from: c.from, language: c.language_code, source_ref: s.ref, range });
+  }
+  /** The interpreting service refuses or fails time after time: the lane goes on with the one it had, and tries this one again
+   *  later, each time twice as late until it gives a phrase. */
+  private interpreterDown(s: Session): void {
+    if (!s.into || s.provider === 'local') return;
+    this.unavailable.set(s.provider, Date.now() + this.t.source.reconnect_backoff_max_ms * 2 ** Math.min(this.interpreterFailures++, INTERPRETER_BACKOFF_DOUBLINGS));
   }
   /** A session that cannot carry the lane: a replacement takes over at the old one's known committed end and is fed the retained
    *  wire bytes; after a refusal, another provider takes over at the live edge with the interval between surfaced. */
@@ -378,14 +530,17 @@ export class SourceLane {
     }
     const refused = REFUSALS.test(reason) || REFUSALS.test(detail);
     if (refused && s.provider !== 'local') {
-      this.unavailable.set(s.provider, Date.now() + this.t.source.reconnect_backoff_max_ms);
+      if (s.into) this.interpreterDown(s);
+      else this.unavailable.set(s.provider, Date.now() + this.t.source.reconnect_backoff_max_ms);
       this.refusal = recognizerRefused(reason); this.outage(this.refusal);
     } else this.outage(reason === 'reconnect_failed' ? 'reconnect_failed' : 'recognizer_down');
     this.failures++;
+    if (!refused && this.failures > 1) this.interpreterDown(s);
     this.nextAttemptMs = Date.now() + Math.min(this.t.source.reconnect_backoff_ms * 2 ** (this.failures - 1), this.t.source.reconnect_backoff_max_ms);
     this.setHealth(this.failures > 1 ? 'down' : 'degraded');
     this.o.sink.health(this.lane, { reason: 'session_failed', provider: s.provider, detail: reason });
-    this.handoff(refused ? 'provider_refused' : 'recognizer_lost', null, refused);
+    // the service it had heard this side well: it hears the open phrase again, as after any lost session
+    this.handoff(refused ? 'provider_refused' : 'recognizer_lost', null, refused && !s.into);
   }
   /** Replaces the current session. `at` fixes the boundary (discontinuity, rotation, retention gap) and the old session finishes
    *  what it heard before it; null starts the replacement where the old one's words are known to end, and the old one's
@@ -452,7 +607,10 @@ export class SourceLane {
       endpoint: this.t.speech.urls[rec.provider], voice_id: null, kind: 'recognition', role: s.role,
       quantity: rec.sentSamples / s.ref.sample_rate, unit: 'audio_seconds', cumulative_watermark: rec.sentSamples, exact: false, price_version: null,
       connected_ms: Date.now() - s.openedMs };
-    await this.commit([{ key: journalKeys.usage(usage.usage_id), lane: 'shared', kind: 'usage', payload: usage }]);
+    const { connected_ms: _connected, ...of } = usage;
+    const records = rec.writtenTokens === 0 ? [usage] : [usage, { ...of, usage_id: `${usage.usage_id}:text`, idempotency_key: `${s.ownerId}:text:${rec.writtenTokens}`,
+      quantity: rec.writtenTokens, unit: 'text_tokens' as const, cumulative_watermark: rec.writtenTokens }];
+    await this.commit(records.map((u) => ({ key: journalKeys.usage(u.usage_id), lane: 'shared' as const, kind: 'usage' as const, payload: u })));
   }
   private onDiscontinuity(at: number, ref: SourceRef): void {
     this.ref = ref;
@@ -481,7 +639,7 @@ export class SourceLane {
   /** A provider commit: identity, timing, the journal transaction and, once durable, admission. Retried work is identical. */
   private onCommitted(s: Session, c: ProviderCommitted): void {
     if (!c.text.trim()) return;
-    if (s === this.current) { this.failures = 0; this.refusal = null; this.deafInARow = 0; this.worksAgain(); }
+    if (s === this.current) { this.failures = 0; this.refusal = null; this.deafInARow = 0; if (s.into) this.interpreterFailures = 0; this.worksAgain(); }
     const submittedAt = s.nextSample;
     s.commitsInWork++;
     this.enqueueCommit(async () => {
@@ -495,6 +653,7 @@ export class SourceLane {
       const ordinal = c.provider_segment_index === undefined ? await this.nextOrdinal(c.provider_session) : undefined;
       const final = buildFinal({ ref: s.ref, provider: s.provider, ownerId: s.ownerId, providerSession: c.provider_session, segmentIndex: c.provider_segment_index,
         ordinal, text: c.text, languageCode: c.language_code, cause: c.cause, timing });
+      this.learnLanguage(final.immutable_text, final.language);
       const key = finalKey(final.id);
       s.commits.set(c.commit_seq, key);
       if (s.commits.size > this.t.source.pending_metadata) s.commits.delete(s.commits.keys().next().value!);
@@ -539,6 +698,18 @@ export class SourceLane {
       this.checkpointDirty = true;
     } };
   }
+  languagesHeard(): readonly string[] { return this.heardLanguages; }
+  private learnLanguage(text: string, language: SourceFinal['language']): void {
+    if (language.state !== 'known' || !language.bcp47 || lettersIn(text) < LANGUAGE_TOLD_BY) return;
+    const tag = language.bcp47, phrases = this.newLanguage?.tag === tag ? this.newLanguage.phrases + 1 : 1;
+    const known = this.heardLanguages.includes(tag);
+    this.newLanguage = known ? null : { tag, phrases };
+    // one phrase is enough while nothing was decided by a language, or once a session told the known ones has stopped; otherwise a
+    // session that was told one is told another only by two in a row
+    if (known || (phrases < PHRASES_IN_ANOTHER_LANGUAGE && !this.languageInDoubt && (this.heardLanguages.length > 0 || this.current?.into))) return;
+    this.heardLanguages = [tag, ...this.heardLanguages].slice(0, LANGUAGES_OF_A_SIDE);
+    this.newLanguage = null; this.languageInDoubt = false;
+  }
   private correctionRecord(final: SourceFinal, key: FinalKey, interval: SampleRange, reason: string): JournalRecord {
     return { key: journalKeys.correction(this.kind, final.source_ref.capture_epoch, interval, key), lane: this.journalLane, kind: 'gap',
       payload: { source_kind: this.kind, interval, reason, final_ids: [key] } };
@@ -555,6 +726,7 @@ export class SourceLane {
       const records: JournalRecord[] = [{ key: journalKeys.metadata(key, revision), lane: this.journalLane, kind: 'metadata', payload: rev }];
       if (conflict) records.push({ key: journalKeys.conflict(key, revision), lane: this.journalLane, kind: 'conflict',
         payload: { final: key, revision, committed_text: recent.final.immutable_text, enriched_text: m.text!, audible: this.o.sink.isAudible(key) } });
+      if (rev.language) this.learnLanguage(recent.final.immutable_text, { state: 'known', ...rev.language });
       const span = words ? wordSpan(words) : null;
       return { records, after: async (cursors) => {
         recent.revisions = revision;
@@ -732,10 +904,13 @@ export class SourceLane {
       if (now - s.rec.lastNetworkMs > src.network_deadline_ms) { this.sessionFailed(s, 'recognizer_down', 'network_deadline'); return; }
       // the final tail: open partial text standing still with no commit. The session is asked to finish the phrase, and replaced only
       // when it does not answer
+      if (s.looped) { this.leaveLoop(s); return; }
       const still = now - s.partialChangedMs;
       if (s.openText.trim() && still >= src.final_tail_ms) {
         if (still >= 2 * src.final_tail_ms) { this.stalled(s, 'final_tail_stalled'); return; }
-        if (s.finishAskedMs <= s.partialChangedMs) { s.finishAskedMs = now; s.rec.finishPhrase(now); }
+        // while speech goes on and the text of a session told its languages stands still, the person speaks one it was not told:
+        // asked to finish, it would settle that speech as silence, so it is left to the replacement
+        if (s.finishAskedMs <= s.partialChangedMs && !(s.into && this.unansweredMs(s, now) >= UNTOLD_SPEECH_MS)) { s.finishAskedMs = now; s.rec.finishPhrase(now); }
       }
       // no text for the progress deadline and enough speech heard meanwhile: bounded recovery; keepalives never count as progress.
       // The speech is measured, because after a quiet stretch the deadline is long past when the next person begins. The deadline
@@ -748,6 +923,7 @@ export class SourceLane {
       if (now - s.readyMs >= src.network_deadline_ms && this.unansweredMs(s, now) === 0) this.worksAgain();
       this.settleSilence(s, now);
       this.maybeRotate(s, now);
+      if (s === this.current) this.followTranslation(s, now);
     }
     if (this.checkpointDirty) { this.checkpointDirty = false; this.enqueue(() => this.checkpoint()); }
   }
@@ -762,23 +938,44 @@ export class SourceLane {
   }
   /** Older speech says nothing of the session: rare short sounds in a long quiet stretch never add up. */
   private get speechWindowMs(): number { return 2 * this.t.source.progress_deadline_ms; }
-  /** How much speech was lately heard since the session's text last changed, speech still going on included. */
+  /** How much speech was lately heard that the session owes words for, speech still going on included. */
   private unansweredMs(s: Session, now: number): number {
-    const since = s.partialChangedMs;
+    const since = s.owedSinceMs;
     let ms = this.speakingFromMs ? now - Math.max(this.speakingFromMs, since) : 0;
     for (const heard of this.spoken) if (heard.endMs > since && now - heard.endMs < this.speechWindowMs) ms += Math.min(heard.ms, heard.endMs - since);
     return ms;
   }
   /** A session that hears and gives no phrase: a new one is fed the retained audio after the last phrase, once, and nobody is told,
    *  since the words still come. A second one in a row is reported. The same audio stalling again is left to local speech as a gap,
-   *  and the lane goes on from now: sent over and over, one stretch the service cannot finish would hold back everything after it. */
+   *  and the lane goes on from now: sent over and over, one stretch the service cannot finish would hold back everything after it.
+   *  A session told which languages to expect may have stopped at another one, so a service that finds the language itself hears the
+   *  stretch, when there is one. Words had begun, so the stretch holds speech: the next session's silence does not settle it. */
   private stalled(s: Session, why: string): void {
     const again = this.resentFrom === s.committedThrough;
     this.resentFrom = again ? null : s.committedThrough;
     this.setHealth('degraded');
-    if (++this.deafInARow > 1) this.outage('recognizer_down');
+    if (++this.deafInARow > 1) { this.outage('recognizer_down'); this.interpreterDown(s); }
     this.o.sink.health(this.lane, { reason: why, provider: s.provider });
+    if (s.into) { this.languageInDoubt = true; this.leaveToAnother(s); }
     this.handoff(why, null, again);
+    if (why === 'final_tail_stalled' && !again && this.current) this.current.owedSinceMs = s.committedAtMs;
+  }
+  /** The service rests for a while, unless no other cloud service can carry the lane. */
+  private leaveToAnother(s: Session): void {
+    if (s.provider === 'local') return;
+    this.unavailable.set(s.provider, Date.now() + this.t.source.reconnect_backoff_max_ms);
+    const next = this.choose().provider;
+    if (!next || next === 'local') this.unavailable.delete(s.provider);
+  }
+  /** The same sound often brings the same loop back, so another service hears it again from the last word before the loop. With no
+   *  other one the same service is asked once more, and after a second loop in the same stretch the lane goes on from now. */
+  private leaveLoop(s: Session): void {
+    if (s.commitsInWork > 0 || s.provider === 'local') return;
+    const again = this.loopedAt !== null && s.committedThrough - this.loopedAt < this.t.source.wire_replay_ms * s.ref.sample_rate / 1000;
+    this.loopedAt = again ? null : s.committedThrough;
+    this.leaveToAnother(s);
+    this.setHealth('degraded');
+    this.handoff('word_loop', null, again);
   }
   /** Silence is finished audio: what a live session was sent long enough ago, and answered with no text, holds no words. Without
    *  this a quiet stretch stays open for ever, and a dropped connection or a restarted worker goes back to the last phrase however
@@ -1023,7 +1220,8 @@ export class SourcePath {
       maxLineBytes: o.tunables.ipc.max_line_bytes });
     const capabilities = o.capabilities;
     if (capabilities instanceof OpenCapabilities) this.local.on('languages', (languages) => capabilities.setLocalLanguages(languages));
-    this.lanes = { mic: new SourceLane('mic', o, this.local), remote: new SourceLane('remote', o, this.local) };
+    this.lanes = { mic: new SourceLane('mic', o, this.local, () => this.lanes.remote.languagesHeard()),
+      remote: new SourceLane('remote', o, this.local, () => this.lanes.mic.languagesHeard()) };
     this.local.on('languages', () => { for (const lane of Object.values(this.lanes)) lane.sourcesChanged(); });
   }
   async start(hello: Pick<CaptureHello, 'sources' | 'views' | 'privacy_stopped' | 'call_ended'>): Promise<void> {

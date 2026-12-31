@@ -94,4 +94,23 @@ final class CaptureTunablesTests: XCTestCase {
         XCTAssertEqual(tunables.callSource, "us.zoom.xos")
         XCTAssertEqual(tunables.issues, ["voice_out.mic_uid"])
     }
+    // catches: a volume the person chose in the last call is forgotten or taken for the other voice's, or a broken one is heard as a blast
+    func testTheVolumesOfTheLiveVoicesAreKeptForTheNextCall() {
+        let start = CaptureVoiceTunables(config: [:])
+        XCTAssertEqual([start.ownVolume, start.originalVolume], [CaptureVoiceTunables.liveVolume, CaptureVoiceTunables.liveVolume])
+        for chosen in [0.0, 0.2, 1] {
+            let own = CaptureVoiceTunables(config: ["voice_out": ["own_volume": chosen]]), theirs = CaptureVoiceTunables(config: ["voice_out": ["original_volume": chosen]])
+            XCTAssertEqual([own.ownVolume, own.originalVolume], [chosen, CaptureVoiceTunables.liveVolume])
+            XCTAssertEqual([theirs.ownVolume, theirs.originalVolume], [CaptureVoiceTunables.liveVolume, chosen])
+        }
+        let broken = CaptureVoiceTunables(config: ["voice_out": ["original_volume": 7]])
+        XCTAssertEqual(broken.originalVolume, CaptureVoiceTunables.liveVolume); XCTAssertEqual(broken.issues, ["voice_out.original_volume"])
+    }
+    // catches: a choice that cannot be read sends the person's own voice to the others
+    func testAnUnreadableVolumeKeepsTheOwnVoiceBack() {
+        for wrong in [7, "0.2", true] as [Any] {
+            let tunables = CaptureVoiceTunables(config: ["voice_out": ["own_volume": wrong]])
+            XCTAssertEqual(tunables.ownVolume, 0); XCTAssertEqual(tunables.issues, ["voice_out.own_volume"])
+        }
+    }
 }

@@ -32,6 +32,8 @@ export class VoiceSourceConsumer {
   private stopped = false;
   private seq = 0;
   private requestId = 0;
+  /** the reason the last hello was refused for; null once one was accepted */
+  private refusedFor: string | null = null;
   private readonly o: ConsumerOptions;
   constructor(o: ConsumerOptions) { this.o = o; this.load(); }
   /** What is already durable: every source event id and cursor the transcript file holds. */
@@ -96,7 +98,14 @@ export class VoiceSourceConsumer {
         void this.o.keys(m.vendors).then((keys) => { if (!ws.destroyed) this.send(ws, { type: 'keys_reply', request_id: m.request_id, keys }); },
           () => { if (!ws.destroyed) this.send(ws, { type: 'keys_reply', request_id: m.request_id, keys: {} }); });
         return;
-      case 'reply': if (!m.ok) this.o.log?.({ type: 'voice_worker_refused', error: m.error }); return;
+      case 'reply':
+        if (m.ok) { this.refusedFor = null; return; }
+        // told once for each reason: the hello is said again until the call ends
+        if (this.refusedFor !== m.error) { this.refusedFor = m.error; this.o.log?.({ type: 'voice_worker_refused', error: m.error }); }
+        // the worker sends nothing on a connection whose hello it refused. After a restart in the middle of a call the first one is
+        // often said before capture has told main which capture this is, so it is said again on a new connection
+        ws.destroy();
+        return;
       default: return;
     }
   }

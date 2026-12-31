@@ -25,11 +25,11 @@ type Row = {
 export const READERS: Record<Reader, Row> = {
   sonnet: {
     model: 'claude-sonnet-5-5', windowTokens: 1_000_000, callTokens: 60_000, provenTokens: 275_000, charsPerToken: 2.5,
-    source: 'Measured in December 2026: first text p90 1.16 s at 40K, 1.83 s at 60K cached (20 each); 36 of 36 scored right up to 275K; 2.53-2.99 characters per token by its own count',
+    source: 'Measured in December 2026: the first text comes within the bar at 60K when the text before the question is cached, answers stay right up to 275K, and meeting text has at least 2.5 characters per token',
   },
   isaac: {
     model: 'pokee-isaac', windowTokens: 10_000_000, callTokens: 8_000, provenTokens: 215_000, charsPerToken: 3.0,
-    source: 'In a call (a question minutes after the last, so the prompt is cold): 8K, the only size whose cold first text stayed under 2.5 s (p95 1.11 s, n=20); cold first reads take 2.8 s at 37K. Quality: 33 of 36 with the stop sequence at up to 215K, 27 of 27 at 215K; 2.97-3.84 characters per token by its own count. Window: "up to approximately 10M" (Pokee API reference)',
+    source: 'Measured in December 2026: in a call a question comes minutes after the last, so nothing is cached, and 8K keeps the first text within the bar; answers stay right up to 215K; meeting text has at least 3 characters per token. Window: "up to approximately 10M" (Pokee API reference)',
   },
 };
 
@@ -49,3 +49,7 @@ export function budgetTokens(reader: Reader, place: Place): number {
  *  with proven quality. A configured cost policy (models/cost-governor.ts) applies in a call. */
 export function fullReadTokens(reader: Reader): number { return Math.min(READERS[reader].windowTokens, READERS[reader].provenTokens); }
 export const charsFor = (reader: Reader, tokens: number): number => Math.floor(tokens * READERS[reader].charsPerToken);
+
+/** The longest reply to one question: a list of everything said in a meeting, with the words behind each number, took over 1,200
+ *  tokens, and a reply cut off shows nothing. */
+export const ANSWER_TOKENS = 2400;

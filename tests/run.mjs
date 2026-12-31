@@ -51,6 +51,7 @@ const SUITES = [
   { name: 'voice', needs: ['app'], what: 'voice translation, part by part', commands: voice(/^c-.*\.test\.m?[jt]s$/) },
   { name: 'voice-pipeline', needs: ['app'], what: 'voice translation, a whole direction on mock services', commands: voice(/^p-.*\.ts$/) },
   { name: 'voice-process', needs: ['app'], alone: true, what: 'the voice worker as a process, in real time', commands: voice(/^n-.*\.ts$/) },
+  { name: 'voice-two-people', needs: ['app'], alone: true, what: 'two people on two Macs, in every pair of settings, in real time', commands: voice(/^[tv]-.*\.ts$/) },
   { name: 'swift', alone: true, what: 'the Swift unit tests', commands: () => [['swift', ['test', '--package-path', 'swift']]] },
 ];
 

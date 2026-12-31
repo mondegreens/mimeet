@@ -189,6 +189,22 @@ describe('only a complete valid reply is accepted', () => {
     assert.equal(result.doubt, 'numbers');
   });
 
+  // catches: a number said in words is asked for again, and the listener waits twice for the same translation
+  it('takes at once a translation that writes a number in words, with no mark', async () => {
+    const mock = scripted([{ kind: 'translated', target_text: 'Halb sieben passt.' }]);
+    const result = await clientWith(mock).translate(jobFor({ source: 'Half past 6 is fine.' }));
+    assert.equal(result.target_text, 'Halb sieben passt.');
+    assert.equal(result.doubt, undefined);
+    assert.equal(mock.calls.length, 1);
+  });
+
+  it('asks again when a name is lost beside a number written in words', async () => {
+    const mock = scripted([{ kind: 'translated', target_text: 'Sie kommt um halb sieben.' }, { kind: 'translated', target_text: 'Anna kommt um halb sieben.' }]);
+    const result = await clientWith(mock).translate({ ...jobFor({ source: 'Anna comes at half past 6.' }), glossary: [{ term: 'Anna' }] });
+    assert.equal(result.target_text, 'Anna kommt um halb sieben.');
+    assert.equal(mock.calls.length, 2);
+  });
+
   it('accepts at once a number written the way the target language writes it', async () => {
     const mock = scripted([{ kind: 'translated', target_text: 'It costs 1,000 roubles' }]);
     const result = await clientWith(mock).translate(jobFor({ source: 'Это стоит 1 000 рублей' }));

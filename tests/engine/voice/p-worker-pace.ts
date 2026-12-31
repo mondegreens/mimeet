@@ -24,9 +24,11 @@ const three = async (rig: WorkerRig) => { await startTranslating(rig, HEARING); 
 describe('the voice keeps the pace of the one who speaks', { concurrency: 6 }, () => {
   // catches: every phrase is played at the voice's own pace
   it('is sped up by as much as its phrases run longer', run(voiceLongerBy(1.1), async (rig) => { await three(rig); assert.deepEqual(speeds(rig).slice(1), [1.1, 1.1]); }));
+  // catches: the voice begins at its own slow pace, and what is said after it waits
+  it('does not begin slowly', run(voiceLongerBy(1.5), async (rig) => { await three(rig); assert.equal(speeds(rig)[0], 1.2); }));
   // catches: no upper bound
-  it('is never sped up past ordinary speech', run(voiceLongerBy(2), async (rig) => { await three(rig); assert.deepEqual(speeds(rig), [1, 1.2, 1.2]); }));
-  it('is never slowed down', run(voiceLongerBy(0.7), async (rig) => { await three(rig); assert.deepEqual(speeds(rig), [1, 1, 1]); }));
+  it('is never sped up past ordinary speech', run(voiceLongerBy(2), async (rig) => { await three(rig); assert.deepEqual(speeds(rig), [1.2, 1.2, 1.2]); }));
+  it('is never slower than its own pace', run(voiceLongerBy(0.7), async (rig) => { await three(rig); assert.deepEqual(speeds(rig), [1.2, 1, 1]); }));
   it('leaves a speed the person chose', run({ ...voiceLongerBy(1.5), config: { voice_out: { speed: 0.9 } } }, async (rig) => {
     await three(rig);
     assert.ok(rig.capture.of('pcm_block').every((m) => m.speed === undefined), 'capture was told another speed');
@@ -36,7 +38,10 @@ describe('the voice keeps the pace of the one who speaks', { concurrency: 6 }, (
     await startTranslating(rig, HEARING);
     for (let i = 0; i < 6; i++) await phrase(rig, 'listen', WORDS);
     await rig.waitForParents(6);
-    assert.deepEqual(speeds(rig), [1, 1, 1, 1, 1, 1]);
+    const all = speeds(rig);
+    // a phrase may begin before the sound of the first one is complete, so only the last ones surely know the pace
+    assert.ok(all.every((s, i) => s <= (all[i - 1] ?? 1.2)), `the voice was sped up while phrases waited: ${all}`);
+    assert.deepEqual(all.slice(3), [1, 1, 1]);
   }));
   // catches: a pace learned before is forgotten when translation is turned on again; the first phrases after each
   // switch then play slowly and everything said meanwhile waits behind them
@@ -48,13 +53,14 @@ describe('the voice keeps the pace of the one who speaks', { concurrency: 6 }, (
       await phrase(rig, 'listen', WORDS);
       await saidCount(rig, 4 + i);
     }
-    assert.deepEqual(speeds(rig), [1, 1.1, 1.1, 1.1, 1.1]);
+    assert.deepEqual(speeds(rig), [1.2, 1.1, 1.1, 1.1, 1.1]);
   }));
   it('needs enough speech to judge', () => {
     const pace = new SpeakingPace(() => 1.2);
-    pace.note(1000, 1500);
-    assert.equal(pace.speed(), 1);
-    pace.note(4000, 6000);
+    pace.note(1000, 1000);
     assert.equal(pace.speed(), 1.2);
+    pace.note(4000, 4000);
+    assert.equal(pace.speed(), 1);
+    assert.equal(new SpeakingPace(() => 1).speed(), 1);
   });
 });

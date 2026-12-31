@@ -8,6 +8,8 @@ import Foundation
 
 enum MWTest {
     static let enabled = ProcessInfo.processInfo.environment["MC_WINDOW_TEST"] == "1"
+    /// A stand-in for the release service.
+    static var updateSource: URL? { enabled ? ProcessInfo.processInfo.environment["MC_UPDATE_URL"].flatMap(URL.init(string:)) : nil }
     private static var offset: UInt64 = 0
     @MainActor static func start() {
         guard enabled else { return }
@@ -119,7 +121,7 @@ enum MWTest {
         case "say": a.sayText = m["text"] as? String ?? ""; await a.prepareFromSentence(); r["note"] = a.sayNote   // the same as typing on Home and pressing Return
         case "correct": let d = m["dir"] as? String ?? ""; a.corrections[d] = m["text"] as? String ?? ""; await a.correct(d)
         case "calendar_tick": await CalendarPrep.shared.tick()   // the same as the 10-minute calendar check
-        case "add_reminder": r["ok"] = await Reminders.add(m["title"] as? String ?? "", when: m["when"] as? String, dir: m["dir"] as? String ?? "", index: m["i"] as? Int ?? 0)   // the same as its button
+        case "add_reminder": r["ok"] = await Reminders.add(action: ["what": m["title"] ?? "", "when": m["when"] ?? NSNull(), "due": m["due"] ?? NSNull()], call: m, dir: m["dir"] as? String ?? "", index: m["i"] as? Int ?? 0) == nil   // the same as its button
         case "text_scale": a.live.setTextScale(m["scale"] as? Double ?? 1)
         case "window_size": if let w = m["w"] as? Double, let h = m["h"] as? Double { MainWindow.shared.win?.setContentSize(NSSize(width: w, height: h)) }   // the showcase: phone-readable widths
         case "voice_lang":   // the same as a pick in the header's Speak / Listen menus
@@ -131,9 +133,10 @@ enum MWTest {
         case "resume_recording": a.resumeRecording()
         case "ask_record": RecordAsk.shared.record()   // the small "Record this call?" window's buttons
         case "ask_not_now": RecordAsk.shared.notNow()
+        case "copy": copyToClipboard(m["text"] as? String ?? "")
         case "pasteboard": r["text"] = appPasteboard.string(forType: .string) ?? ""   // what a Copy button put on the test's own pasteboard
         case "autostart": a.setAutostart(m["on"] as? Bool ?? true)
-        case "settings": let t = m["tab"] as? String; SettingsWindow.shared.show(t == "keys" ? .keys : t == "voice" ? .voiceOut : .general)
+        case "settings": SettingsWindow.shared.show((m["tab"] as? String).flatMap(SettingsTab.init) ?? .general)
         case "close_settings": SettingsWindow.shared.close()
         case "record_voice": SettingsWindow.shared.show(.voiceOut); VoiceSheet.shared.demo = m["state"] as? String; VoiceSheet.shared.open = true   // Settings › Translation › Record Your Voice
         case "close_record_voice": VoiceSheet.shared.open = false
@@ -300,14 +303,15 @@ enum MWTest {
                 "front_window": NSApp.orderedWindows.first { $0.isVisible && ($0 === MainWindow.shared.win || $0 === FirstRunWindow.shared.win || $0 === SettingsWindow.shared.win) }
                     .map { $0 === FirstRunWindow.shared.win ? "setup" : $0 === MainWindow.shared.win ? "main" : "settings" } ?? "none", "settings_open": SettingsWindow.shared.isOpen,
                 "main_window_id": MainWindow.shared.win?.windowNumber ?? 0, "main_is_key": NSApp.isActive && MainWindow.shared.win?.isKeyWindow == true,
+                "popover_window_id": NSApp.windows.first { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }?.windowNumber ?? 0,
                 "setup_window_id": FirstRunWindow.shared.windowNumber, "setup_is_key": NSApp.isActive && FirstRunWindow.shared.win?.isKeyWindow == true,
                 "settings_is_key": NSApp.isActive && SettingsWindow.shared.win?.isKeyWindow == true,
                 "popover_open": NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") },
                 "settings_frame": SettingsWindow.shared.win.flatMap { $0.contentView?.frame }.map { ["w": $0.width, "h": $0.height] } ?? [:],
-                // what both builds show, for the public window checks (tests/ui/showcase.ts): Home's Ask, a file added in the call,
+                // what the window checks read: Home's Ask, a file added in the call,
                 // translation, and what is off for want of a key
                 "library": ["answer": LibraryAsk.shared.current?.answer ?? "", "note": LibraryAsk.shared.current?.note ?? "", "sources": LibraryAsk.shared.current?.sources.map(\.place) ?? []],
-                "live_core": ["transcript_who": a.live.transcript.suffix(30).map { TranscriptRow.who($0, voice: $0.voice.flatMap { a.live.meters.voices.label($0)?.name }) }, "meeting_files": ["ready": a.live.meetingFiles.ready, "reading": a.live.meetingFiles.reading, "unreadable": a.live.meetingFiles.unreadable], "capability_lines": a.live.capabilityLines, "key_lines": a.keyLines,
+                "live_core": ["transcript_who": a.live.transcript.suffix(30).flatMap { TranscriptRow.spoken($0, voice: $0.voice.flatMap { a.live.meters.voices.label($0) }, room: a.live.room).map(\.who) }, "meeting_files": ["ready": a.live.meetingFiles.ready, "reading": a.live.meetingFiles.reading, "unreadable": a.live.meetingFiles.unreadable], "capability_lines": a.live.capabilityLines, "key_lines": a.keyLines,
                               "voice_out": a.live.voiceOut.map { ["state": $0.state, "speak": $0.speakLang, "listen": $0.listenLang ?? "", "notice": a.live.voiceNotice ?? ""] } ?? [:]] as [String: Any],
                 "main_window_frame": MainWindow.shared.win.map { ["x": $0.frame.minX, "y": $0.frame.minY, "w": $0.frame.width, "h": $0.frame.height] } ?? [:],
                 "settings_window_id": SettingsWindow.shared.win?.windowNumber ?? 0, "ask_window_id": RecordAsk.shared.win?.windowNumber ?? 0, "record_ask": RecordAsk.shared.state,
@@ -354,8 +358,10 @@ enum TestStandIns {
         guard !s.isEmpty else { return nil }
         return s.split(separator: "|").map { URL(fileURLWithPath: String($0)) }
     }
-    @MainActor static func dictate(_ field: String) {
-        if MWTest.enabled { Log.shared.event("window_dictation", ["field": field]); return }
-        NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
+    /// Whether a test took the press: a test never opens the microphone.
+    static func dictated(_ field: String) -> Bool {
+        guard MWTest.enabled else { return false }
+        Log.shared.event("window_dictation", ["field": field])
+        return true
     }
 }

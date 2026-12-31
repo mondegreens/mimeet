@@ -32,7 +32,7 @@ func liveText(_ v: Any?) -> String {
 struct VoiceOutSwitch: View {
     @ObservedObject var live: LiveStream
     let v: VoiceOutState
-    /// a narrow window: the menus show their icon and language only ("Speak as:" and "Listen as:" stay in the help text)
+    /// a narrow window: "Speak as" and "Listen as" stand small above each menu instead of in it, so both take less room
     var compact = false
 
     private var snapshot: VoiceSnapshot { v.snapshot }
@@ -67,6 +67,10 @@ struct VoiceOutSwitch: View {
         case .translating, .recovering, .faulted: return label(state.audibleTarget ?? state.requestedTarget)
         }
     }
+    /// The others still hear the translation of what the person said: an answer that has not come yet is no silence of theirs.
+    static func stillPlaying(_ state: LaneSnapshot) -> Bool {
+        state.lane == .speak && state.state == .translating && state.backlog.unsynthesizedMs + state.backlog.unrenderedMs > 0
+    }
     private func seconds(_ ms: Int64) -> String { String(format: "%.1f s", Double(ms) / 1000) }
     /// One lane's state in plain words for the help text: target, voice, backlog, counts, timing, recognition and faults.
     private func laneDetail(_ lane: VoiceLane) -> [String] {
@@ -83,6 +87,7 @@ struct VoiceOutSwitch: View {
         case .auto: lines.append("Voice: stock voice chosen by pitch.")
         }
         let behind = state.backlog.unsynthesizedMs + state.backlog.unrenderedMs
+        if Self.stillPlaying(state) { lines.append("The others still hear your translation.") }
         if state.backlog.delayed || behind > 0 { lines.append("Behind the speaker by \(seconds(behind)).") }
         let c = state.counts
         if c.said + c.unsaid + c.uncertain + c.cancelledByPerson > 0 {
@@ -110,9 +115,14 @@ struct VoiceOutSwitch: View {
         case .stopped where snapshot.worker.reason != nil: lines.append(live.voiceText(snapshot.worker.reason ?? ""))
         default: break
         }
-        if snapshot.conferenceInputSilent { lines.append("Recording is off: your call app\u{2019}s microphone (BlackHole 2ch) is now silent.") }
+        if snapshot.conferenceInputSilent { lines.append(Self.silentMicrophone(recording: snapshot.recording)) }
         if let notice = live.voiceNotice { lines.append(notice) }
         return lines.joined(separator: "\n")
+    }
+    /// Why the others hear nothing from the person, and what to do.
+    static func silentMicrophone(recording: RecordingState) -> String {
+        recording == .off ? "Recording is off: your call app\u{2019}s microphone (BlackHole 2ch) is now silent."
+            : "The others cannot hear you: your voice does not reach BlackHole 2ch now. Choose your own microphone in the call app\u{2019}s audio settings."
     }
     private var alarm: Bool {
         let active = { (lane: VoiceLane) in v.lane(lane).state != .own && v.lane(lane).state != .off }
@@ -124,15 +134,26 @@ struct VoiceOutSwitch: View {
         return LanguageMenuList(choices: blocked(lane) ?? (live.voiceTargetsReceived ? LanguageMenuList.choices(live.voiceTargets, lane: lane) : .waiting),
                                 unsupported: saved.map { "\($0): \(live.voiceText("target_unsupported"))" })
     }
+    /// What a menu does is always written: an icon with "Original" beside it tells a newcomer nothing.
+    @ViewBuilder private func named(_ words: String, @ViewBuilder menu: () -> some View) -> some View {
+        if compact && !Look.isMimeet {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(words).font(.caption2).padding(.leading, 3).accessibilityHidden(true)
+                menu()
+            }
+        } else { menu() }
+    }
     var body: some View {
         let speaking = v.lane(.speak).state != .own && v.lane(.speak).state != .off
         let listening = v.lane(.listen).state != .off
         HStack(spacing: 6) {
             if alarm { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red) }
-            LanguageMenu(lane: .speak, icon: speaking ? "waveform" : "mic", label: compact ? current(.speak) : "Speak as: \(current(.speak))",
-                         list: list(.speak)) { tag in if let tag { live.setSpeakLang(tag) } else { live.setVoiceOwn() } }.equatable()
-            LanguageMenu(lane: .listen, icon: listening ? "ear" : "speaker.wave.2", label: compact ? current(.listen) : "Listen as: \(current(.listen))",
-                         list: list(.listen)) { live.setListenLang($0) }.equatable()
+            named("Speak as") { LanguageMenu(lane: .speak, icon: speaking ? "waveform" : "mic", label: compact ? current(.speak) : "Speak as: \(current(.speak))",
+                         list: list(.speak), note: Self.stillPlaying(v.lane(.speak)) ? "Still playing" : nil) { tag in if let tag { live.setSpeakLang(tag) } else { live.setVoiceOwn() } }.equatable() }
+            if speaking { LiveVoiceVolume(lane: .speak, compact: compact) { live.setLiveVolume(.speak, $0) }.equatable() }
+            named("Listen as") { LanguageMenu(lane: .listen, icon: listening ? "ear" : "speaker.wave.2", label: compact ? current(.listen) : "Listen as: \(current(.listen))",
+                         list: list(.listen)) { live.setListenLang($0) }.equatable() }
+            if listening { LiveVoiceVolume(lane: .listen, compact: compact) { live.setLiveVolume(.listen, $0) }.equatable() }
         // no fixed size here: inside the call header's ViewThatFits a fixed-size menu never settles on one candidate, and the window
         // spins at full CPU; the toolbar, which has no such measuring, fixes its size where it places the switch
         }.foregroundStyle(alarm ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))

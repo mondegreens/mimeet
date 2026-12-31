@@ -1,6 +1,7 @@
 // Which recognizer carries a source. One rule for both sources and every language: a provider that can serve the call's languages
-// and has its key outranks a preferred one that cannot; the saved preference stays the person's (this never writes it); voice
-// setup is no input here, so it can never promote a provider; Deepgram Flux carries the microphone only when speech.mic_primary
+// and has its key outranks a preferred one that cannot; the saved preference stays the person's (this never writes it). While a lane
+// is being translated, the recognizer that tells each clause as it is finished comes first, when it can serve the lane; voice setup
+// alone is no input here, so it can never promote a provider. Deepgram Flux carries the microphone only when speech.mic_primary
 // names it. Local recognition is the last resort and serves only the languages its model lists.
 import type { RecognizerProvider, SourceKind, VoiceTunables } from './interfaces.ts';
 import { parseTarget } from './language-tag.ts';
@@ -18,8 +19,10 @@ export type ResolverInput = { kind: SourceKind; tunables: VoiceTunables; keys: P
   languages: readonly string[];
   /** providers that refused or are down for this lane right now; they rank last until they recover */
   unavailable: ReadonlySet<CloudProvider>;
-  capabilities: SourceCapabilities };
-export type SourceChoice = { provider: RecognizerProvider | null; reason: 'preferred' | 'preferred_incapable' | 'preferred_unavailable' | 'no_cloud_key' | 'local_last_resort' | 'none' };
+  capabilities: SourceCapabilities;
+  /** the provider that can interpret the lane along with its speech, while the lane is translated */
+  interpreter?: CloudProvider | null };
+export type SourceChoice = { provider: RecognizerProvider | null; reason: 'interprets_along' | 'preferred' | 'preferred_incapable' | 'preferred_unavailable' | 'no_cloud_key' | 'local_last_resort' | 'none' };
 
 const DEFAULT_ORDER: readonly CloudProvider[] = ['elevenlabs', 'soniox'];
 
@@ -31,6 +34,7 @@ export function resolveSource(i: ResolverInput): SourceChoice {
   // Flux is never a fallback: it is used only as the explicitly saved microphone preference
   const order = [preferred, ...DEFAULT_ORDER.filter((p) => p !== preferred)];
   const usable = (p: CloudProvider) => !!i.keys[p] && !i.unavailable.has(p) && capableFor(i.capabilities, p, i.kind, i.languages);
+  if (i.interpreter && usable(i.interpreter)) return { provider: i.interpreter, reason: 'interprets_along' };
   if (usable(preferred)) return { provider: preferred, reason: 'preferred' };
   for (const p of order.slice(1)) if (usable(p)) {
     const why = !i.keys[preferred] ? 'no_cloud_key' : i.unavailable.has(preferred) ? 'preferred_unavailable' : 'preferred_incapable';

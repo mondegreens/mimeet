@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { dispositions, laneDesired, SAMPLE_RATE, startTranslating, withWorker, type LaneName, type WorkerRig, type WorkerRigOptions } from './fixtures/worker-rig.ts';
 import type { AnthropicCall, AnthropicReply } from './mock-vendors/anthropic.ts';
-import { BOTH, echo, heard, HEARING, phrase, random, replay, run, saidCount, toldUnsaid, wait, type Said } from './fixtures/phrases.ts';
+import { BOTH, echo, heard, HEARING, phrase, random, replay, run, saidCount, sampleNow, toldUnsaid, wait, type Said } from './fixtures/phrases.ts';
 import { waitFor, waitForValue } from './fixtures/wait.ts';
 import { VoiceMarks } from '../../../engine/src/voice/marks.ts';
 
@@ -213,12 +213,25 @@ describe('phrases recognized just before the worker died', { concurrency: 8 }, (
 });
 
 describe('speech already in the listener\'s language', { concurrency: 8 }, () => {
-  it('is heard as it was said, once, although its language is known only later', run({ anthropic: { script: async (call) => { await wait(150); return echo(call); } } }, async (rig) => {
+  // catches: the voice says again what the listener has just heard from the other side
+  it('is not said again when nothing sounded over it, although its language is known only later', run({ anthropic: { script: async (call) => { await wait(150); return echo(call); } } }, async (rig) => {
     await startTranslating(rig, HEARING);
     await phrase(rig, 'listen', 'давайте начнём', { language: 'ru', ms: 40 });
     await saidCount(rig, 1);
     await wait(200);
-    assert.deepEqual(heard(rig, 'listen'), ['давайте начнём']);
+    assert.deepEqual(heard(rig, 'listen'), []);
+    assert.deepEqual(toldUnsaid(rig), []);
+  }));
+  // catches: a phrase the translation sounded over is taken for heard, and is lost
+  it('is said by the voice, once and as it was said, when a translation sounded over it', run({ anthropic: { script: async (call) => { await wait(150); return echo(call); } } }, async (rig) => {
+    await startTranslating(rig, HEARING);
+    const from = sampleNow();
+    await phrase(rig, 'listen', 'let us start');
+    await saidCount(rig, 1);
+    await phrase(rig, 'listen', 'давайте начнём', { language: 'ru', ms: 40, from });
+    await saidCount(rig, 2);
+    await wait(200);
+    assert.deepEqual(heard(rig, 'listen'), ['to let us start', 'давайте начнём']);
   }));
 
   it('is still translated when the recognizer names the wrong language for another script', run({ anthropic: { script: echo } }, async (rig) => {
@@ -247,7 +260,7 @@ describe('a long phrase is heard while its translation is still being written', 
   }));
 
   for (const [label, source, target] of [
-    ['a number to check', 'we need 20 people for the plan, and we need them all by the end of the week', 'нам нужно двадцать человек для этого плана, и все они нужны до конца недели'],
+    ['another number than the source', 'we need 20 people for the plan, and we need them all by the end of the week', 'нам нужно 30 человек для этого плана, и все они нужны до конца недели'],
     ['a sentence the source does not have', 'we looked at the plan and it is good', 'Да, конечно, очень рад это слышать. Мы посмотрели план, и он хороший'],
   ] as const) {
     it(`with ${label}, nothing is said before the finished translation was checked`, run(slow(() => ({ kind: 'translated', target_text: target })), async (rig) => {
@@ -259,6 +272,17 @@ describe('a long phrase is heard while its translation is still being written', 
       assert.deepEqual(heard(rig, 'listen'), [target]);
     }));
   }
+
+  // catches: a number said in words is asked for again, or a phrase with a number is said before its whole translation is there to check
+  it('with a number written in words, it is asked for once and said when its translation is finished', run(slow(() => ({ kind: 'translated', target_text: 'нам нужно двадцать человек для этого плана, и все они нужны до конца недели' })), async (rig) => {
+    await startTranslating(rig, HEARING);
+    await phrase(rig, 'listen', 'we need 20 people for the plan, and we need them all by the end of the week');
+    await waitFor(() => rig.dialogue.textsSent().length > 0, 8000, 'text at the voice');
+    assert.notEqual(doneAt(rig), -1, 'it was said before the finished translation was checked');
+    await saidCount(rig, 1);
+    assert.equal(rig.anthropic.translationCalls().length, 1, 'the same words were translated twice');
+    assert.deepEqual(heard(rig, 'listen'), ['нам нужно двадцать человек для этого плана, и все они нужны до конца недели']);
+  }));
 
   it('when the translation breaks off, the window is told and a replay says the whole phrase', async () => {
     let calls = 0;

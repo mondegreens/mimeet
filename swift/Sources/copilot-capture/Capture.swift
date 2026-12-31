@@ -66,12 +66,16 @@ final class Capture {
     var ioWatch: DispatchSourceTimer?
     var sourcesStartedNs: UInt64 = 0
     var ioStallSince: [Channel: UInt64] = [:]
+    private var theirPlaybackStartNs: UInt64?
+    /// The call whose tap by bundle ID never delivered: its sources are opened by process from then on.
+    private var silentNameTapCall: String?
     var ioStallRebuildAt: UInt64 = 0
     var ioStalls = 0
     /// The call whose app-bound tap stalled: it stays on the global tap (no return to the app-bound tap every 30 s).
     var noTapRetryCall: String?
     var tappedProcs: Set<AudioObjectID> = []
     var rebuildStart: UInt64 = 0
+    var microphoneOpenedNs: UInt64 = 0
     var wakeAssertion: IOPMAssertionID = 0
     var engineSpeech: [Channel: UInt64] = [:]
     var engineSpeechAt: UInt64 = 0
@@ -80,13 +84,16 @@ final class Capture {
     var deviceListeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)?] = []
     let listenQ = DispatchQueue(label: "mc.hal.listen")
     var rebuildPending = false
+    private var devicePace = RebuildPace()
+    /// The rate each listened device had when the sources were opened on it.
+    private var openedRates: [AudioObjectID: Double] = [:]
     var externalDevices: Set<String> = []
     var testCapTimer: DispatchWorkItem?
     var zeroWork: DispatchWorkItem?
     /// The devices the call app used when the sources last started; `appDevicesOverride` is the test seam for the real lookup.
     var activeAppDevices: (out: String?, mic: String?)?
     var appDevicesOverride: (out: String?, mic: String?)?
-    /// The reference stream is recreated after it dies; `referenceFactory` lets a test use a stand-in that never touches ScreenCaptureKit.
+    /// The reference stream is recreated after it dies; `referenceFactory` lets a test use a stand-in that never starts a stream.
     var referenceFactory: () -> SCKReference = { SCKReference() }
     var referenceRestarts = 0
     var referenceRetryAt: UInt64 = 0
@@ -126,6 +133,7 @@ final class Capture {
         marks.epoch = epoch
         pipes = [.remote: ChannelPipe(channel: .remote, ring: r[.remote]!, mirror: nil, marks: marks),
                  .mic: ChannelPipe(channel: .mic, ring: r[.mic]!, mirror: r[.micRaw]!, marks: marks)]
+        VoiceLeftovers.removeSound(mc: Paths.mc)
         let localDir = Paths.mc + "/run/voice-source"
         try FileManager.default.createDirectory(atPath: localDir, withIntermediateDirectories: true)
         let localMarks = Marks(dir: localDir); localMarks.epoch = epoch
@@ -136,7 +144,7 @@ final class Capture {
             views[ch] = ChannelPipe(channel: ch, ring: local, mirror: nil, marks: localMarks)
         }
         localViews = VoiceSession.PerSourcePipes(mic: views[.mic]!, remote: views[.remote]!)
-        guard let original = mc_spsc_create(192_000, 4096) else { throw RingError.allocate(ENOMEM) }
+        guard let original = mc_spsc_create(48_000 * ChannelPipe.queueSeconds, 4096) else { throw RingError.allocate(ENOMEM) }
         originalQueue = original
         events = EventStore(epoch: epoch, instance: captureInstance)
         config = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: Paths.mc + "/config.json")))) as? [String: Any] ?? [:]
@@ -178,7 +186,8 @@ final class Capture {
         startWorker()
         installSystemListeners()
         call.start()
-        ctl.async { [unowned self] in self.call.resumeManualIfSaved() }
+        ctl.async { [unowned self] in self.call.resumeManualIfSaved(); self.removeEndedVoiceCalls() }
+        removeEndedVoiceCalls(after: call.limits.resumeS)   // a call this start could have continued, and did not
         let t = DispatchSource.makeTimerSource(queue: ctl)
         t.schedule(deadline: .now() + 10, repeating: 10)
         t.setEventHandler { [unowned self] in self.events.emit("counters", ["counters": self.counters()]) }
@@ -259,43 +268,74 @@ final class Capture {
         t.setEventHandler { [weak self] in self?.checkIO() }
         t.resume(); ioWatch = t
     }
-    /// ctl queue, every 500 ms: a running source with no buffer for `ioStallNs` is down; a buffer after that is the recovery.
+    /// ctl queue, every 500 ms: a source with no buffer for `ioStallNs` is down, one that did not start at all too (a device busy for a
+    /// moment, a permission given late); a buffer after that is the recovery.
     func checkIO() {
         guard let s = session, enabled, s.source != .pattern else {
             for ch in ioStallSince.keys { events.emit("fault", ["dep": ch == .remote ? "capture_remote" : "capture_mic", "state": "ok", "reason": "not_recording"]) }
             ioStallSince = [:]; return
         }
         let now = HostClock.ns()
+        let runs = { [self] (ch: Channel) in ch == .remote ? remote != nil : mic != nil }
         for (ch, dep) in [(Channel.remote, "capture_remote"), (.mic, "capture_mic")] {
-            let running = ch == .remote ? remote != nil : mic != nil
+            let running = runs(ch)
             let p = pipes[ch]!
             if let since = ioStallSince[ch] {
-                guard p.lastIoNs > since else { continue }
+                // their app stopped playing before a buffer came: nothing is missing any more, and rebuilding would only cut the mic
+                let nothingToHear = ch == .remote && running && p.lastIoNs < sourcesStartedNs && theirPlaybackSince(now: now) == nil
+                guard p.lastIoNs > since || nothingToHear else { continue }
                 ioStallSince[ch] = nil
                 events.emit("fault", ["dep": dep, "state": "ok", "reason": "recording"])
                 Log.shared.event("io_recovered", ["channel": ch.name, "stalled_ms": Int((now - since) / 1_000_000), "tap_mode": tapMode])
                 continue
             }
-            let last = max(p.lastIoNs, sourcesStartedNs)
-            // An auto-started tap delivers nothing until the call plays sound: silence before the first buffer is not a stall unless
-            // the call is known to be playing.
-            if ch == .remote, p.lastIoNs < sourcesStartedNs, (referenceDb() ?? -200) <= -60 { continue }
-            guard running, now > last, now - last >= Capture.ioStallNs else { continue }
+            let last = running ? max(p.lastIoNs, sourcesStartedNs) : sourcesStartedNs
+            // a Mac with no microphone has nothing to start; one that is connected later is a device change
+            if ch == .mic, !running, s.source == .real, HAL.defaultDevice(input: true) == kAudioObjectUnknown { continue }
+            // An auto-started tap delivers nothing until the call plays: before the first buffer, the wait counts from when macOS says
+            // the call's app is playing.
+            var waitingSince = last
+            if ch == .remote, running, p.lastIoNs < sourcesStartedNs {
+                guard let since = theirPlaybackSince(now: now) else { continue }
+                waitingSince = max(last, since)
+            }
+            guard now > waitingSince, now - waitingSince >= Capture.ioStallNs else { continue }
             ioStallSince[ch] = now; ioStalls += 1; livenessAlarms += 1
-            events.emit("liveness", ["channel": ch.name, "io_stalled_ms": Int((now - last) / 1_000_000), "tap_mode": tapMode, "alarm": true])
-            events.emit("fault", ["dep": dep, "state": "down", "reason": ch == .remote ? "system_audio_stopped" : "microphone_stopped"])
+            events.emit("liveness", ["channel": ch.name, "io_stalled_ms": Int((now - waitingSince) / 1_000_000), "tap_mode": tapMode, "alarm": true])
+            events.emit("fault", ["dep": dep, "state": "down", "reason": stallReason(ch)])
         }
         guard !ioStallSince.isEmpty else { ioStallWaitNs = Capture.ioStallRetryNs; return }
-        guard now >= ioStallRebuildAt else { return }
-        if ioStallSince[.remote] != nil { ioStallWaitNs = Capture.ioStallRetryNs }
+        guard now >= ioStallRebuildAt, !devicesSettling else { return }
+        // each try cuts the side that works: one that never starts is tried further and further apart
+        if ioStallSince[.remote] != nil, remote != nil { ioStallWaitNs = Capture.ioStallRetryNs }
         ioStallRebuildAt = now + ioStallWaitNs
         ioStallWaitNs = min(ioStallWaitNs * 2, Capture.ioStallRetryMaxNs)
-        if ioStallSince[.remote] != nil, tapMode == "per_process", s.source == .real, s.app != nil {
-            setTapMode("global", reason: "io_stalled"); noTapRetryCall = s.callID
+        if ioStallSince[.remote] != nil, remote != nil, tapMode == "per_process", s.source == .real, s.app != nil {
+            // a tap by bundle ID is first replaced by one of the app's own processes: Listen as can lower only a tap of the call app
+            if tappedProcs.isEmpty, silentNameTapCall != s.callID { silentNameTapCall = s.callID }
+            else { setTapMode("global", reason: "io_stalled"); noTapRetryCall = s.callID }
         }
+        let missing = ioStallSince.keys.filter { !runs($0) }
         rebuild(cause: "io_stalled")
+        // a source that was missing and has started now is judged like any other from here
+        for ch in missing where runs(ch) {
+            ioStallSince[ch] = nil
+            events.emit("fault", ["dep": ch == .remote ? "capture_remote" : "capture_mic", "state": "ok", "reason": "recording"])
+            Log.shared.event("source_started_late", ["channel": ch.name])
+        }
         // the restarted source reports itself as recording before any buffer arrives: still down until one does
-        for ch in ioStallSince.keys { events.emit("fault", ["dep": ch == .remote ? "capture_remote" : "capture_mic", "state": "down", "reason": ch == .remote ? "system_audio_stopped" : "microphone_stopped"]) }
+        for ch in ioStallSince.keys { events.emit("fault", ["dep": ch == .remote ? "capture_remote" : "capture_mic", "state": "down", "reason": stallReason(ch)]) }
+    }
+    /// Since when the sound to record has been playing, as macOS reports it for the call's app (for a recording by hand, for any app but
+    /// this one); nil while nothing plays.
+    private func theirPlaybackSince(now: UInt64) -> UInt64? {
+        guard call.plays(session?.app) else { theirPlaybackStartNs = nil; return nil }
+        if theirPlaybackStartNs == nil { theirPlaybackStartNs = now }
+        return theirPlaybackStartNs
+    }
+    private func stallReason(_ ch: Channel) -> String {
+        if ch == .remote { return remote == nil ? "system_audio_tap_failed" : "system_audio_stopped" }
+        return mic == nil ? "microphone_start_failed" : "microphone_stopped"
     }
     func closeSession(reason: String) {
         let wasCall = session?.kind == .call
@@ -327,6 +367,15 @@ final class Capture {
         finishedVoice.append(ending)
         if finishedVoice.count > 4 { finishedVoice.removeFirst(finishedVoice.count - 4) }
         broadcastIdleVoice(recording: privacy ? .off : (enabled ? .on : .off))
+    }
+    /// Removes the voice folders of the calls that are over, `after` seconds from now: not of a call that is live, may still go on, or
+    /// whose worker is still finishing. The extra second lets the window it waits for close first.
+    func removeEndedVoiceCalls(after seconds: Double = 0) {
+        ctl.asyncAfter(deadline: .now() + (seconds > 0 ? seconds + 1 : 0)) { [weak self] in
+            guard let self else { return }
+            let finishing = (self.finishedVoice + [self.voice].compactMap { $0 }).filter { !$0.isFinished }.map(\.callId)
+            VoiceLeftovers.removeCalls(mc: Paths.mc, keeping: self.call.continuable.union(finishing))
+        }
     }
     func broadcastIdleVoice(recording: RecordingState) {
         idleVoiceRevision += 1
@@ -415,8 +464,8 @@ final class Capture {
         if let o = appDevicesOverride { return o }
         guard let app else { return (nil, nil) }
         let mine = HAL.processes().filter { $0.works(for: app) }
-        let out = mine.lazy.compactMap { HAL.processDevices($0.obj, input: false).first }.first.flatMap { HAL.uid($0) }
-        let mic = mine.lazy.compactMap { HAL.processDevices($0.obj, input: true).first }.first.flatMap { HAL.uid(HAL.resolveInput($0)) }
+        let out = HAL.outputDevice(of: mine).flatMap { HAL.uid($0) }
+        let mic = HAL.firstDevice(of: mine, input: true).flatMap { HAL.uid(HAL.resolveInput($0)) }
         return (out, mic)
     }
     /// Called when the call app's own device list changed, or `after` seconds after a system device change (the app often
@@ -430,17 +479,75 @@ final class Capture {
     private func scheduleAppDeviceCheck(_ why: String, after: Double) {
         appDeviceCheck?.cancel()
         let w = DispatchWorkItem { [self] in
-            guard let s = session, s.kind == .call, enabled, remote != nil || mic != nil, s.source == .real || appDevicesOverride != nil else { return }
-            let now = appDevices(app: s.app)
-            guard now.out != activeAppDevices?.out || now.mic != activeAppDevices?.mic else { return }
-            Log.shared.event("app_device_change", ["why": why, "out": now.out ?? "none", "mic": now.mic ?? "none"])
-            rebuild(cause: "app_device_change")
+            guard newAppDevices() != nil else { return }
+            rebuildAtRest(why, after: 0)
         }
         appDeviceCheck = w
         ctl.asyncAfter(deadline: .now() + max(after, Capture.deviceBurstS), execute: w)
     }
     private var appDeviceCheck: DispatchWorkItem?
     static let deviceBurstS = 0.15
+    /// The call app's devices when they differ from the ones the sources were opened for.
+    private func newAppDevices() -> (out: String?, mic: String?)? {
+        guard let s = session, s.kind == .call, enabled, remote != nil || mic != nil, s.source == .real || appDevicesOverride != nil else { return nil }
+        let now = appDevices(app: s.app)
+        return now.out != activeAppDevices?.out || now.mic != activeAppDevices?.mic ? now : nil
+    }
+
+    // MARK: one rebuild when the devices are at rest (`ctl` only)
+    /// The changes that wait for their rebuild, and when the devices are looked at next.
+    private struct DeviceWait { var changes: Set<String>; var settling = DeviceSettling(); var dueNs: UInt64; let sinceNs: UInt64 }
+    private var deviceWait: DeviceWait?
+    /// The devices are changing now: nothing opens sound on them until they are at rest, at most `DeviceSettling.longestNs`.
+    var devicesSettling: Bool { deviceWait.map { $0.dueNs <= HostClock.ns() + RebuildPace.atOnceNs } ?? false }
+
+    /// Rebuilds once for every change that comes until the devices are at rest; they are looked at after `wait` for the first time.
+    private func rebuildAtRest(_ why: String, after wait: UInt64) {
+        let now = HostClock.ns(), due = now + wait
+        guard var waiting = deviceWait else {
+            deviceWait = DeviceWait(changes: [why], dueNs: due, sinceNs: now)
+            return lookAtDevices(at: due, after: wait)
+        }
+        waiting.changes.insert(why)
+        let sooner = due < waiting.dueNs
+        if sooner { waiting.dueNs = due }
+        deviceWait = waiting
+        if sooner { lookAtDevices(at: due, after: wait) }
+    }
+    /// A look that an earlier one has replaced finds another `dueNs` and does nothing.
+    private func lookAtDevices(at due: UInt64, after wait: UInt64) {
+        ctl.asyncAfter(deadline: .now() + .nanoseconds(Int(wait))) { [self] in
+            guard var waiting = deviceWait, waiting.dueNs == due else { return }
+            let now = HostClock.ns()
+            guard waiting.settling.atRest(devicePicture(), now: now) else {
+                waiting.dueNs = now + DeviceSettling.lookNs
+                deviceWait = waiting
+                return lookAtDevices(at: waiting.dueNs, after: DeviceSettling.lookNs)
+            }
+            deviceWait = nil
+            devicesAtRest(waiting.changes, waitedMs: Int((now - waiting.sinceNs) / 1_000_000))
+        }
+    }
+    private func devicesAtRest(_ changes: Set<String>, waitedMs: Int) {
+        let whys = changes.sorted().joined(separator: ",")
+        if let now = newAppDevices() {
+            Log.shared.event("app_device_change", ["why": whys, "out": now.out ?? "none", "mic": now.mic ?? "none", "waited_ms": waitedMs])
+            rebuild(cause: "app_device_change")
+            return
+        }
+        // the app went back to the devices it had, or a rate moved and came back: the sources fit as they are
+        let ofSystem = changes.contains("devices") || changes.contains("alive") || changes.contains { $0.hasPrefix("system:") }
+        guard session?.source == .real, ofSystem || openedRates.contains(where: { $0.value != HAL.nominalRate($0.key) }) else { return }
+        Log.shared.event("device_change", ["why": whys, "waited_ms": waitedMs])
+        rebuild(cause: "device_change")
+    }
+    private func devicePicture() -> DeviceSettling.Picture {
+        let app = appDevices(app: session?.app)
+        let used = Set(openedRates.keys).union([app.out, app.mic].compactMap { $0.flatMap { HAL.device(uid: $0) } })
+        let formats = used.sorted().map { "\($0) \(HAL.isAlive($0)) \(HAL.nominalRate($0)) \(HAL.channelCount($0, input: false))" }
+        return DeviceSettling.Picture(devices: formats + [app.out ?? "-", app.mic ?? "-"], hasBluetooth: used.contains { HAL.transport($0) == "bluetooth" },
+                                      appHasNone: app.out == nil && app.mic == nil && (activeAppDevices?.out ?? activeAppDevices?.mic) != nil)
+    }
     /// The reference stream that powers the liveness alarm died (permission, the app's window, an error): start a new one,
     /// backing off 10 s up to 5 min; a user-declined permission (-3801) is not retried.
     func checkReference() {
@@ -468,10 +575,12 @@ final class Capture {
         if let app, tapMode == "per_process" {
             let mine = procs.filter { $0.works(for: app) }
             let ids = Array(Set(mine.map { $0.bundleID })).sorted()
-            outUID = mine.lazy.compactMap { HAL.processDevices($0.obj, input: false).first }.first.flatMap { HAL.uid($0) }
+            outUID = HAL.outputDevice(of: mine).flatMap { HAL.uid($0) }
             // macOS 26 follows the app by bundle ID; before it a tap names process objects, re-tapped when the set changes
             // on any macOS, a helper whose bundle ID other apps share is named by its process, or their sound would be recorded too
-            var byProcess = mine.contains { $0.isSharedHelper(of: app) }
+            // so are the processes of an app that runs twice, and of one whose tap by bundle ID never delivered a buffer in this call
+            var byProcess = mine.contains { $0.isSharedHelper(of: app) } || CallApps.twoCopies(mine.map { ($0.pid, $0.bundleID) })
+                || (session?.callID != nil && session?.callID == silentNameTapCall)
             if #unavailable(macOS 26.0) { byProcess = true }
             mode = ids.isEmpty ? .global(exclude: ownProcesses()) : (byProcess ? .processes(mine.map { $0.obj }) : .bundles(ids))
             tappedProcs = byProcess && !ids.isEmpty ? Set(mine.map { $0.obj }) : []
@@ -488,14 +597,18 @@ final class Capture {
         var micDev = AudioObjectID(kAudioObjectUnknown); var fallback = app != nil   // a call by hand means the default mic
         var appMicUID: String?
         if let app {
-            if let d = procs.filter({ $0.works(for: app) }).lazy.compactMap({ HAL.processDevices($0.obj, input: true).first }).first {
+            if let d = HAL.firstDevice(of: procs.filter({ $0.works(for: app) }), input: true) {
                 micDev = HAL.resolveInput(d); fallback = false; appMicUID = HAL.uid(micDev)
             }
         }
         if micDev == kAudioObjectUnknown { micDev = HAL.defaultDevice(input: true) }
         // The call app's mic may be BlackHole, which carries our own voice: the person's real microphone is recorded instead.
-        let blackHoleUID = voice?.tunables.blackHoleUID ?? CaptureVoiceTunables().blackHoleUID
-        if HAL.uid(micDev) == blackHoleUID { micDev = VoiceOutDevice.realMic(excluding: blackHoleUID); fallback = false }
+        let tunables = voice?.tunables ?? CaptureVoiceTunables()
+        let blackHoleUID = VoiceRouteResolver.virtualMicUID(tunables: tunables, appMicUID: appMicUID)
+        if let chosen = VoiceRouteResolver.chosenMicUID(tunables: tunables, appMicUID: appMicUID).flatMap({ HAL.device(uid: $0) }),
+           HAL.isAlive(chosen), HAL.channelCount(chosen, input: true) > 0 {
+            micDev = chosen; fallback = false
+        } else if HAL.uid(micDev) == blackHoleUID { micDev = VoiceOutDevice.realMic(excluding: blackHoleUID); fallback = false }
         voice?.prepareAudio(appMicUID: appMicUID, appOutputUID: outUID)
         let tap = TapSource(mode: mode, muted: false, pipe: rp, flags: flags, outputUID: outUID)
         tap.originalQueue = voice == nil ? nil : originalQueue
@@ -527,6 +640,7 @@ final class Capture {
         } else { devices = [] }
         let m = MicSource(device: micDev, pipe: mp)
         let ms = m.start()
+        microphoneOpenedNs = HostClock.ns()
         if ms == noErr { mic = m; mp.sourceStarted(rate: m.rate, continuing: continuing); _ = events.emit("fault", ["dep": "capture_mic", "state": "ok", "reason": "recording"]) }
         else { Log.shared.event("fault", ["dependency": "mic", "reason": "start_failed", "osstatus": Int(ms)])
                _ = events.emit("fault", ["dep": "capture_mic", "state": "down", "reason": "microphone_start_failed", "osstatus": Int(ms)]) }
@@ -693,7 +807,13 @@ final class Capture {
         t.resume(); probeTimer = t
     }
 
-    // MARK: device and system listeners → rebuild, debounced 100 ms
+    /// Since when the open microphone has delivered nothing but zeros; nil while it delivers sound.
+    var microphoneSilentSinceNs: UInt64? {
+        guard mic != nil, let pipe = pipes[.mic], pipe.zeroRunStart != nil else { return nil }
+        return pipe.zeroRunStartNs
+    }
+
+    // MARK: device and system listeners → rebuild, debounced 100 ms, further apart when changes keep coming
     func installSystemListeners() {
         for sel in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
                     kAudioHardwarePropertyServiceRestarted] {
@@ -718,13 +838,17 @@ final class Capture {
         }
     }
     func listenDevices(_ ds: [AudioObjectID]) {
+        openedRates = [:]
         for d in ds {
-            deviceListeners.append(HAL.listen(d, kAudioDevicePropertyNominalSampleRate, listenQ) { [weak self] in self?.deviceChanged("rate") })
+            openedRates[d] = HAL.nominalRate(d)
+            deviceListeners.append(HAL.listen(d, kAudioDevicePropertyNominalSampleRate, listenQ) { [weak self] in self?.deviceChanged("rate", device: d) })
             deviceListeners.append(HAL.listen(d, kAudioDevicePropertyDeviceIsAlive, listenQ) { [weak self] in self?.deviceChanged("alive") })
         }
     }
-    func deviceChanged(_ why: String) {
+    func deviceChanged(_ why: String, device: AudioObjectID? = nil) {
         ctl.async { [self] in
+            // opening a headset's microphone changes its rate; the notice of it can arrive after the sources run at the new one
+            if why == "rate", let device, openedRates[device] == HAL.nominalRate(device) { return }
             // Creating or destroying our own private aggregate fires the device-list listener in this process
             // only a change in the other devices is a rebuild trigger.
             if why == "devices" {
@@ -733,13 +857,8 @@ final class Capture {
                 externalDevices = now
             }
             appDevicesChanged(why, after: 1.5)
-            guard session?.source == .real, !rebuildPending else { return }
-            rebuildPending = true
-            ctl.asyncAfter(deadline: .now() + .milliseconds(100)) { [self] in
-                rebuildPending = false
-                Log.shared.event("device_change", ["why": why])
-                rebuild(cause: "device_change")
-            }
+            guard session?.source == .real else { return }
+            if deviceWait != nil { deviceWait?.changes.insert(why) } else { rebuildAtRest(why, after: devicePace.wait(now: HostClock.ns())) }
         }
     }
 
@@ -802,7 +921,10 @@ final class Capture {
         if let s = session, s.kind == .call, let c = call.current {
             callObj = ["call_id": s.callID ?? "", "app_bundle_id": s.app ?? c.app, "pids": c.pids, "start_sample": c.startSample]
         }
-        return ["state": stateName, "enabled": enabled, "epoch": epoch, "call": callObj, "call_detected": call.current != nil, "resumable_call": call.resumableCallID ?? NSNull(), "devices": devices, "tap_mode": tapMode,
+        // a call that goes on with recording off and nothing recorded of it: a window that starts now can still ask about it
+        var unrecorded: Any = NSNull()
+        if !enabled, session == nil, let c = call.current { unrecorded = ["call_id": c.callID, "app_bundle_id": c.app] }
+        return ["state": stateName, "enabled": enabled, "epoch": epoch, "call": callObj, "unrecorded_call": unrecorded, "call_detected": call.current != nil, "resumable_call": call.resumableCallID ?? NSNull(), "devices": devices, "tap_mode": tapMode,
                 "engine_speech_age_ms": engineSpeechAt == 0 ? -1 : Int((HostClock.ns() &- engineSpeechAt) / 1_000_000),   // how fresh the engine's speech activity is
                 "sources_running": ["remote": remote != nil, "mic": mic != nil],   // Off lets go of the audio sources, not only the ring
                 "engine_speech_ms_ago": [Channel.remote, .mic].reduce(into: [String: Int]()) { d, ch in let t = engineSpeech[ch] ?? 0; d[ch == .remote ? "remote" : "mic"] = t == 0 ? -1 : Int((HostClock.ns() &- t) / 1_000_000) },

@@ -32,8 +32,10 @@ check() {
     pokee)      url='https://api.pokee.ai/v1/models'; hdr="Authorization: Bearer $v" ;;
   esac
   body=$(print -r -- "$hdr" | curl -s -m 10 -H @- -w '\n%{http_code}' "$url" 2>/dev/null); code=${body##*$'\n'}
-  if [[ $code == 2* ]]; then print "works"
-  elif [[ $k == elevenlabs && $code == 401 && $body == *missing_permissions* ]]; then print "works (key limited to some features)"
+  if [[ $code == 2* ]]; then
+    if [[ $k == elevenlabs && $body == *'"tier":"free"'* || $k == elevenlabs && $body == *'"tier": "free"'* ]]; then print "works for the transcript; voice translation needs a paid plan"
+    else print "works"; fi
+  elif [[ $k == elevenlabs && $code == 401 && $body == *missing_permissions* ]]; then print "limited key: its plan could not be checked. Voice translation needs a paid plan and a key that allows text to speech and voices"
   elif [[ $code == 401 || $code == 403 ]]; then print "REJECTED by the service (HTTP $code): check the key"
   elif [[ $code == 000 ]]; then print "could not check: no connection"
   else print "could not check now: try again in a minute"; fi

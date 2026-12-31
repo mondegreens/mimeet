@@ -15,7 +15,7 @@ for sig in [SIGTERM, SIGINT] {
     signal(sig, SIG_IGN)
     let s = DispatchSource.makeSignalSource(signal: sig, queue: capture.ctl)
     s.setEventHandler {
-        capture.stopSources(tail: .cancel, fence: .captureExit); capture.zeroRingsNow(); capture.holdWake(false); capture.setRings(.idle)
+        capture.stopSources(tail: .cancel, fence: .captureExit); capture.zeroRingsNow(); VoiceLeftovers.removeSound(mc: Paths.mc); capture.holdWake(false); capture.setRings(.idle)
         Log.shared.event("capture_exit", ["signal": Int(sig)])
         usleep(50_000); exit(0)
     }

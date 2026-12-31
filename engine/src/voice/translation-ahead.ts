@@ -17,6 +17,9 @@ export type AheadOptions = {
 const said = (text: string): string => text.normalize('NFC').toLowerCase()
   .replace(/[.,;:!…。、，；：！"'«»“”‘’„()]+(?=\s|$)/gu, '').replace(/(^|\s)["'«»“”‘’„()]+/gu, '$1').replace(/\s+/g, ' ').trim();
 
+/** Two texts that say the same. */
+export const sameWords = (a: string, b: string): boolean => said(a) === said(b);
+
 export class TranslationAhead {
   private readonly o: AheadOptions;
   private text = '';
@@ -30,7 +33,7 @@ export class TranslationAhead {
     if (text === this.text) return;
     this.text = text;
     clearTimeout(this.timer);
-    if (this.open && said(this.open.job.source_text) !== said(text)) this.open = this.drop(this.open);
+    if (this.open && !sameWords(this.open.job.source_text, text)) this.open = this.drop(this.open);
     if (this.open || !said(text)) return;
     this.timer = setTimeout(() => this.begin(text, language), this.o.stillMs());
     this.timer.unref();
@@ -54,14 +57,14 @@ export class TranslationAhead {
     clearTimeout(this.timer); this.text = '';
     const p = this.open; this.open = null;
     if (!p) return;
-    if (said(p.job.source_text) !== said(text)) { this.drop(p); return; }
+    if (!sameWords(p.job.source_text, text)) { this.drop(p); return; }
     if (this.ended) this.drop(this.ended);
     this.ended = p;
   }
   /** Hands the prepared translation of exactly this job over, once: the parts written so far, then each further one, and its outcome. */
   take(job: TranslationJob, signal: AbortSignal, give: (part: string) => void): Promise<TranslationOutcome> | null {
     const p = this.ended;
-    if (!p || said(p.job.source_text) !== said(job.source_text)) return null;
+    if (!p || !sameWords(p.job.source_text, job.source_text)) return null;
     this.ended = null;
     const same = p.job.model === job.model && p.job.effort === job.effort && p.job.target.bcp47 === job.target.bcp47
       && p.job.glossary_version === job.glossary_version && (!p.job.source_language || !job.source_language || p.job.source_language === job.source_language);

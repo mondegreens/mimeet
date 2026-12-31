@@ -1,4 +1,4 @@
-// The person the copilot works for (config `owner`, Settings › General): the names others call them by (lowercase, every form,
+// The person Mimeet works for (config `owner`, Settings › Meetings): the names others call them by (lowercase, every form,
 // for the local cues) and the name the models and the transcript use. Nothing personal is built in: a fresh install has no
 // names until Settings set them, and then the models call the person "Me".
 // Prompts name the person with the token {OWNER}; the model client puts the name in at the boundary (models/anthropic.ts

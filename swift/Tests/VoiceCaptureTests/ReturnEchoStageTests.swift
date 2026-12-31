@@ -76,11 +76,33 @@ final class ReturnEchoStageTests: XCTestCase {
         XCTAssertTrue(String(describing: bypassed.diagnostics()).contains("physical_mic"))
     }
 
-    func testAFreshReferenceIsUsedSoTheControlRunChangesTheFrames() throws {
+    func testAFreshReferenceIsUsedSoTheChecksOfUnusedOnesProveSomething() throws {
         let running = try stage()
-        let result = run(running, frames: 120, firstCaptureNs: base) { _, captureNs in captureNs - 20_000_000 }
-        let changed = zip(result.outputs, result.inputs).suffix(20).contains { $0 != $1 }
-        XCTAssertTrue(changed, "the stage never processed a frame, so the pass-through checks below prove nothing")
+        _ = run(running, frames: 120, firstCaptureNs: base) { _, captureNs in captureNs - 20_000_000 }
+        XCTAssertGreaterThan(running.renderFrames, 100)
+    }
+
+    /// Two people speak at once and neither call microphone picks up the other's headphones: whatever we send, the other person's
+    /// voice reaches the recognizer exactly as the call delivered it, or a number said over us is lost.
+    func testAnotherPersonSpeakingOverUsIsLeftExactlyAsTheyCameWhenOurVoiceDoesNotReturn() throws {
+        let running = try stage()
+        var ours = SplitMix64(seed: 5), theirs = SplitMix64(seed: 6)
+        for index in 0..<1_500 {
+            // syllables of a quarter of a second, ours and theirs out of step, so that they overlap in part
+            feed(running, voice(&ours, frames: running.frameSize, on: index / 25 % 2 == 0), emissionNs: base + UInt64(index) * frameNs)
+            let arrived = voice(&theirs, frames: running.frameSize, on: index / 35 % 2 == 0)
+            XCTAssertEqual(process(running, arrived, at: base + UInt64(index) * frameNs), arrived, "frame \(index) was changed")
+        }
+        XCTAssertGreaterThan(running.renderFrames, 1_400, "our voice never reached the stage, so the check proves nothing")
+    }
+
+    private func voice(_ random: inout SplitMix64, frames: Int, on: Bool) -> [Int16] {
+        (0..<frames).map { _ in let value = Int16(Int(random.next() % 6_001) - 3_000); return on ? value : 0 }
+    }
+    private func feed(_ stage: ReturnEcho, _ pcm: [Int16], emissionNs: UInt64) {
+        pcm.map { Float($0) / 32_768 }.withUnsafeBufferPointer {
+            stage.reference.feed($0.baseAddress!, count: pcm.count, inputRate: Double(stage.rate), emissionNs: emissionNs)
+        }
     }
 
     func testReferenceEmittedAfterTheRemoteFrameIsNeverUsed() throws {
@@ -88,6 +110,7 @@ final class ReturnEchoStageTests: XCTestCase {
         // 45 frames: every reference fed is still emitted after the last remote frame
         let result = run(running, frames: 45, firstCaptureNs: base) { _, captureNs in captureNs + 500_000_000 }
         XCTAssertEqual(result.outputs, result.inputs)
+        XCTAssertEqual(running.renderFrames, 0)
     }
 
     func testAReferenceOlderThanTheFreshnessLimitIsNeverUsed() throws {
@@ -96,6 +119,7 @@ final class ReturnEchoStageTests: XCTestCase {
         let staleStart = base + 10 * frameNs + timing.freshnessNs * 4 + 2_000_000_000
         let result = run(running, frames: 60, firstCaptureNs: staleStart) { _, _ in nil }
         XCTAssertEqual(result.outputs, result.inputs)
+        XCTAssertEqual(running.renderFrames, 0)
     }
 
     func testTheDiagnosticsNameTheModeBypassReasonEpochRateDelayAndEchoMeasures() throws {

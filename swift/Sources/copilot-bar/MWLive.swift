@@ -28,11 +28,18 @@ struct LiveCard: Identifiable {
     /// The main line holds a fact the check could not confirm: one quiet word beside it, the text is never changed.
     var unverified: Bool { !mainLine.isEmpty && (checkBad.contains(mainLine) || ["unbacked_about_owner", "contradicts_files", "likely_wrong", "unavailable"].contains(check)) }
 }
-struct TLine: Identifiable { let id: String; var who: String; let channel: String; let text: String; let t: Date; var voice: Int? = nil; var label: String = ""
+struct TLine: Identifiable {
+    /// the channel of a line Mimeet said itself: that the call is recorded and translated by an AI voice (engine, voice/notice.ts)
+    static let notice = "notice"
+    let id: String; var who: String; let channel: String; let text: String; let t: Date; var voice: Int? = nil; var label: String = ""
     /// which speech route wrote it: "cloud" (the main service), "standby" (the backup service), "local" or "gap" (this Mac)
     var source: String = ""   // voice: the speaker row it belongs to (MWSpeakers)
     /// when its words began (an older engine sends none: then when it arrived); lines are ordered and timed by it
     var start: Date? = nil
+    /// who said which part of a line of the microphone, when several people share it (MWRoom)
+    var parts: [RoomPart] = []
+    /// the language it was said in, as the speech service names it; empty when it did not say
+    var lang: String = ""
     var at: Date { start ?? t }
     /// Where a line goes in a transcript ordered by when it was said: after the last line that began no later (the person's
     /// finals can arrive 3-4 s after the other's and would otherwise land after later lines)
@@ -66,6 +73,8 @@ struct TalkKey { var state: String; var text: String; var command: String; var a
     @Published var callDir: String? = nil
     @Published var callApp = ""
     @Published var transcript: [TLine] = []
+    /// the people at the microphone, when several share it
+    @Published var room = Room()
     /// the words being said now, by side ("mic", "remote"): shown under the transcript until the final line replaces them
     @Published var speaking: [String: Speaking] = [:]
     @Published var cards: [String: LiveCard] = [:]
@@ -163,8 +172,8 @@ struct TalkKey { var state: String; var text: String; var command: String; var a
     }
     private func objs(_ v: Any?) -> [[String: Any]] { (v as? [Any] ?? []).compactMap { $0 as? [String: Any] } }
     private func resetCallState() {
-        voiceMarks = [:]; meetingFiles = MeetingFiles()
-        transcript = []; cards = [:]; people = []; peopleTotal = 0; peopleNextOffset = nil; namesHeard = []; spend = nil
+        voiceMarks = [:]; meetingFiles = MeetingFiles(); offer = nil; offerClosed = []; habit = nil
+        transcript = []; room = Room(); cards = [:]; people = []; peopleTotal = 0; peopleNextOffset = nil; namesHeard = []; spend = nil
         catchUp = []; catchUpAt = nil; talkKey = nil; meters.reset()
         voiceOut = nil; speakLang = "en"; listenLang = nil; activeCallID = "" // a call starts in the person's own voice
     }
@@ -245,9 +254,11 @@ struct TalkKey { var state: String; var text: String; var command: String; var a
             faults[dep] = ["state": st, "reason": str(m["reason"]), "detail": str(m["detail"])]   // detail: why a service is not carrying the side
         case "transcript":
             let segId = str(m["seg_id"])
-            let line = TLine(id: segId, who: str(m["who"]), channel: str(m["channel"]), text: str(m["text"]), t: Date(timeIntervalSince1970: ((m["t"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970 * 1000) / 1000), voice: (m["voice"] as? NSNumber)?.intValue, label: str(m["label"]), source: str(m["source"]),
+            var line = TLine(id: segId, who: str(m["who"]), channel: str(m["channel"]), text: str(m["text"]), t: Date(timeIntervalSince1970: ((m["t"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970 * 1000) / 1000), voice: (m["voice"] as? NSNumber)?.intValue, label: str(m["label"]), source: str(m["source"]),
                              start: (m["start"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) })
-            if let i = transcript.firstIndex(where: { $0.id == segId }) { transcript[i] = line } else { TLine.insert(line, into: &transcript) }
+            line.lang = str(m["lang"])
+            if let i = transcript.firstIndex(where: { $0.id == segId }) { line.parts = transcript[i].parts; transcript[i] = line } else { TLine.insert(line, into: &transcript) }
+            refreshOffer()
             speaking[line.channel] = nil
             if transcript.count > 3000 { transcript.removeFirst(transcript.count - 3000) }
         case "transcript_metadata":                               // a line's timing and speaker, known only after the line itself came
@@ -256,8 +267,13 @@ struct TalkKey { var state: String; var text: String; var command: String; var a
                 if let start = m["start"] as? NSNumber { line.start = Date(timeIntervalSince1970: start.doubleValue / 1000) }
                 if !str(m["label"]).isEmpty { line.label = str(m["label"]) }
                 if !str(m["who"]).isEmpty { line.who = str(m["who"]) }
+                if !str(m["lang"]).isEmpty { line.lang = str(m["lang"]) }
                 transcript.remove(at: i); TLine.insert(line, into: &transcript)
+                refreshOffer()
             }
+        case "room": room = Room(m)
+        case "room_line":
+            if let i = transcript.firstIndex(where: { $0.id == str(m["seg_id"]) }) { transcript[i].parts = RoomPart.list(m["parts"]) }
         case "speaking":
             let ch = str(m["channel"]), text = str(m["text"])
             if text.isEmpty { speaking[ch] = nil }
@@ -321,6 +337,7 @@ struct TalkKey { var state: String; var text: String; var command: String; var a
         // the engine keeps the last message of each kind under `live` (each exactly as sent); top-level keys are read too
         let lv = m["live"] as? [String: Any] ?? [:], pick = { (k: String) in lv[k] ?? m[k] }
         if let dir { backfill(dir) }
+        room = (pick("room") as? [String: Any]).map { Room($0) } ?? Room()
         meetingFiles = (pick("meeting_files") as? [String: Any]).map { MeetingFiles($0) } ?? MeetingFiles()
         // a window opened mid-call: lines read back from the log still carry the labels they were written with
         if let r = pick("speaker_relinks") as? [String: Any], let map = r["map"] as? [String: String] {
@@ -340,8 +357,11 @@ struct TalkKey { var state: String; var text: String; var command: String; var a
     }
     /// A window opened mid-call reads what was said so far from the call's own log; the stream's lines then replace these by seg_id.
     private func backfill(_ dir: String) {
-        let have = Set(transcript.map(\.id))
-        let old = Transcript.read(dir).filter { !have.contains($0.id) }
+        let have = Set(transcript.map(\.id)), saved = Transcript.read(dir)
+        // who said a line may have been told while this window was not connected
+        let parts = Dictionary(saved.filter { !$0.parts.isEmpty }.map { ($0.id, $0.parts) }) { _, new in new }
+        for i in transcript.indices { if let p = parts[transcript[i].id], p != transcript[i].parts { transcript[i].parts = p } }
+        let old = saved.filter { !have.contains($0.id) }
         if !old.isEmpty { transcript = (old + transcript).sorted { $0.t < $1.t } }
     }
     /// The first lead a card shows becomes its main line and is never rewritten; a different later lead becomes an option.
@@ -366,6 +386,12 @@ struct TalkKey { var state: String; var text: String; var command: String; var a
     @Published var voiceCaptureLinked = true
     /// What a transcript line says about its spoken translation: line id → mark.
     @Published var voiceMarks: [String: VoiceMark] = [:]
+    /// The other side speaks another language and the person does not hear it, or is not heard in it: what one click would turn on.
+    @Published var offer: TranslationOffer? = nil
+    /// The directions the person has already decided on in this call: they are not offered again.
+    private var offerClosed: Set<VoiceLane> = []
+    /// The person's languages, read from the settings once a call and again after they choose.
+    private var habit: TranslationHabit?? = nil
     var voiceStateRevision: Int = -1
     var voiceStateIdentity = ""
     private var voiceEnvelope: VoiceControlEnvelope? = nil
@@ -373,17 +399,50 @@ struct TalkKey { var state: String; var text: String; var command: String; var a
     /// Speak as: the person's own voice (Off).
     func setVoiceOwn() {
         voicePending[.speak] = nil
+        closeOffer(.speak)
         send(["cmd": "voice_out", "value": "own"])
+    }
+    /// The live voice under a translation, from 0 to 1: the person's own under Speak as, the other side's under Listen as. Heard at once.
+    func setLiveVolume(_ lane: VoiceLane, _ volume: Double) {
+        guard voiceOut != nil else { return }
+        send(["cmd": "voice_live_volume", "lane": lane.rawValue, "volume": volume])
     }
     func setSpeakLang(_ lang: String) {
         voicePending[.speak] = lang; voiceNotice = nil
+        closeOffer(.speak)
         send(["cmd": "voice_out", "value": "english", "target_lang": lang])
     }
     /// Listen as: a target, or nil for the original audio.
     func setListenLang(_ lang: String?) {
         voicePending[.listen] = lang; voiceNotice = nil
+        closeOffer(.listen)
         if let lang { send(["cmd": "voice_out_listen", "listen_lang": lang, "reverse": true]) }
         else { send(["cmd": "voice_out_listen", "reverse": false]) }
+    }
+    private func closeOffer(_ lane: VoiceLane) { offerClosed.insert(lane); refreshOffer() }
+    func declineOffer(_ declined: TranslationOffer) {
+        TranslationHabit.decline(declined.theirs); habit = nil
+        offerClosed = Set(VoiceLane.allCases); refreshOffer()
+    }
+    /// The languages a direction can be switched to now, or none.
+    private func offerable(_ lane: VoiceLane) -> [String] {
+        guard let voiceOut, voiceCaptureLinked, voiceOut.snapshot.recording != .off, !offerClosed.contains(lane), voicePending[lane] == nil else { return [] }
+        let state = voiceOut.lane(lane).state
+        switch lane {
+        case .speak: guard state == .own || state == .off, voiceOut.snapshot.uplink.status == .processed else { return [] }
+        case .listen: guard state == .off, voiceOut.snapshot.headphones.state != .lost else { return [] }
+        }
+        return LanguageMenuList.tags(voiceTargets, lane: lane)
+    }
+    func refreshOffer() {
+        let next = TranslationOffer.heard(transcript).flatMap { theirs -> TranslationOffer? in
+            guard AppModel.shared.voiceReady, VoiceLane.allCases.contains(where: { !offerable($0).isEmpty }) else { return nil }
+            if habit == nil { habit = .some(TranslationHabit.load()) }
+            guard case .some(.some(var known)) = habit else { return nil }
+            known.own.formUnion(TranslationOffer.spokenByPerson(transcript))
+            return TranslationOffer.make(theirs: theirs, habit: known, free: offerable)
+        }
+        if next != offer { offer = next }
     }
     /// Plays a unit that was not said again, as a new unit; capture answers with the lane's state.
     func replayVoice(_ unit: VoiceUnsaid) {
@@ -432,8 +491,14 @@ struct TalkKey { var state: String; var text: String; var command: String; var a
         for lane in VoiceLane.allCases {
             let state = lane == .speak ? snapshot.speak : snapshot.listen
             guard let pending = voicePending[lane] else { continue }
+            if state.audibleTarget == pending {
+                TranslationHabit.remember(lane, pending); habit = nil
+                if lane == .speak { SpeakAsTip.done() }
+            }
             if state.audibleTarget == pending || (state.pending == nil && state.requestedTarget != pending) { voicePending[lane] = nil }
         }
+        SpeakAsTip.listened(snapshot.listen.counts)
+        refreshOffer()
     }
     /// The engine's call bookkeeping reset the window's call state; capture's voice state is kept and shown again.
     private func restoreVoiceState() {
@@ -469,16 +534,22 @@ enum Transcript {
         // a remote line's voice (engine, people/voices.ts) and, once the call ended, that voice's name (voices.json)
         var voice: [String: Int] = [:]
         for x in rows where x["kind"] as? String == "voice" { if let s = x["seg_id"] as? String, let v = (x["voice"] as? NSNumber)?.intValue { voice[s] = v } }
+        var parts: [String: [RoomPart]] = [:]
+        for x in rows where x["kind"] as? String == "room" { if let s = x["seg_id"] as? String { parts[s] = RoomPart.list(x["parts"]) } }
         let named = (readJSON(dir + "/voices.json")?["lines"] as? [String: String]) ?? [:]
-        return rows.compactMap { x in
-            guard x["kind"] as? String == "final", (x["used"] as? Bool) != false, let text = x["text"] as? String, !text.isEmpty else { return nil }
+        // what Mimeet told the other side has one line; its last row says whether they heard it
+        var lastNotice: [String: Int] = [:]
+        for (i, x) in rows.enumerated() where x["kind"] as? String == "notice" { if let s = x["seg_id"] as? String { lastNotice[s] = i } }
+        return rows.enumerated().compactMap { i, x -> TLine? in
+            let isNotice = x["kind"] as? String == "notice"
+            guard isNotice ? lastNotice[x["seg_id"] as? String ?? ""] == i : x["kind"] as? String == "final", (x["used"] as? Bool) != false, let text = x["text"] as? String, !text.isEmpty else { return nil }
             let ch = x["channel"] as? String ?? ""
             let id = x["seg_id"] as? String ?? UUID().uuidString
             var who = x["who"] as? String ?? ""
             if ch == "mic" { who = "You" } else if let n = named[id] { who = n } else if who.isEmpty || who == "Remote" || who.range(of: #"^(speaker_|spk|remote)"#, options: .regularExpression) != nil { who = "Them" }
             let t = Date(timeIntervalSince1970: ((x["t_ms"] as? NSNumber)?.doubleValue ?? 0) / 1000)
             let start = (x["start_ms"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
-            return TLine(id: id, who: who, channel: ch, text: text, t: t, voice: ch == "mic" ? nil : voice[id], source: x["source"] as? String ?? "", start: start)
+            return TLine(id: id, who: who, channel: ch, text: text, t: t, voice: ch == "mic" ? nil : voice[id], source: x["source"] as? String ?? "", start: start, parts: ch == "mic" ? parts[id] ?? [] : [], lang: x["lang"] as? String ?? "")
         }.enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element)   // in the order it was said
     }
 }
@@ -498,6 +569,8 @@ struct VoiceUnsaid: Identifiable, Equatable {
     let id: String
     let lane: VoiceLane
     let reason: String
+    /// The notice on this line, to be said again.
+    init(notice line: TLine) { id = String(line.id.trimmingPrefix("final:")); lane = .speak; reason = "" }
     init?(_ m: [String: Any]) {
         guard let id = m["admission_id"] as? String, !id.isEmpty, let lane = (m["lane"] as? String).flatMap(VoiceLane.init(rawValue:)) else { return nil }
         self.id = id; self.lane = lane; reason = m["reason"] as? String ?? ""

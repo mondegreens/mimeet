@@ -23,6 +23,7 @@ import {
   InterfaceError, PROTOCOL_VERSION, callPaths, readTunables, readVoiceOutUrls,
   type CaptureHello, type CaptureToWorker, type MainToWorker, type ProviderName, type WorkerToCapture, type WorkerToMain,
 } from './interfaces.ts';
+import { personLocales } from '../text/locale.ts';
 
 /** After capture authority is lost the worker waits this long for the same capture to say hello again, then exits. */
 const AUTHORITY_GRACE_MS = 10_000;
@@ -109,6 +110,7 @@ const clock = new CaptureClock(tunables.source.clock_jump_tolerance_ms);
 /** the local model's languages from local speech's hello; null while local speech is not reachable */
 let localLanguages: readonly string[] | null = null;
 const capabilities = new ManifestCapabilities(() => localLanguages);
+const personLanguages = personLocales(tunables.speech.languages);
 let worker: VoiceWorker;
 const deps: WorkerDeps = {
   callId, captureInstance, workerInstance, mc, liveDir: live, tunables, settings: voice.settings, config, journal, outbox,
@@ -120,8 +122,13 @@ const deps: WorkerDeps = {
   createSourcePath: (sink) => {
     const source = new SourcePath({ callId, captureInstance, mc, buildSha: process.env.COPILOT_BUILD_SHA ?? 'dev', tunables,
       journal: worker.meteredJournal(), outbox, sink, keys: () => keys.snapshot(), capabilities, clock,
-      keyterms: () => worker.keyterms(), context: () => worker.sonioxContext() });
+      keyterms: () => worker.keyterms(), context: () => worker.sonioxContext(),
+      interpretingInto: (lane) => worker.interpretingInto(lane), expecting: (lane) => worker.expecting(lane, personLanguages) });
     source.local.on('languages', (languages) => { localLanguages = languages; });
+    // a beginning is told as an empty range, of a sound that may be speech and of speech; each is told whole when it has ended
+    source.local.on('vad', ({ ref, range, speech }) => worker.speech(ref.source_kind === 'mic' ? 'speak' : 'listen',
+      range.first === range.end_exclusive ? (speech ? 'began' : 'sound') : speech ? 'ended' : 'quiet'));
+    source.local.on('down', () => worker.speechUnknown());
     source.local.on('issues', (keys) => worker.configInvalid(keys));
     source.local.on('refused', (reason) => log({ event: 'local_message_refused', reason: reason.slice(0, 200) }));
     return source;

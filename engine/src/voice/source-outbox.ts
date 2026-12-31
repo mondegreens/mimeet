@@ -27,7 +27,8 @@ export function sourceEventOf(e: JournalEvent): SourceEventPayload | null {
     }
     case 'disposition': {
       const p = e.payload as { state: DispositionState; lane: VoiceLane; admission_id: string; final_ids?: FinalKey[]; reason: string };
-      return NOT_HEARD.has(p.state) ? { kind: 'unsaid', source_event_id: id, lane: p.lane, admission_id: p.admission_id, final_ids: p.final_ids ?? [], reason: p.reason, state: p.state } : null;
+      // the beginning of a phrase that no final went on from has no line of its own to mark
+      return NOT_HEARD.has(p.state) && p.final_ids?.length !== 0 ? { kind: 'unsaid', source_event_id: id, lane: p.lane, admission_id: p.admission_id, final_ids: p.final_ids ?? [], reason: p.reason, state: p.state } : null;
     }
     default: return null;
   }

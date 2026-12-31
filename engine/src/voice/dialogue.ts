@@ -7,7 +7,7 @@
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import { PCMFrames } from './pcm-frames.ts';
-import { InterfaceError, synthesisRefused, type PCMFormat, type VoiceTunables } from './interfaces.ts';
+import { InterfaceError, synthesisRefused, vendorErrorCode, type PCMFormat, type VoiceTunables } from './interfaces.ts';
 
 export type DictionaryLocator = { pronunciation_dictionary_id: string; version_id: string };
 /** Models whose dictionaries may carry phoneme rules; other models take alias rules only. */
@@ -164,7 +164,9 @@ export class DialogueSocket extends EventEmitter {
   }
   release(contextId: string): void { this.contexts.delete(contextId); }
   private connect(): WebSocket {
-    const q = new URLSearchParams({ model_id: this.o.model, output_format: this.o.outputFormat });
+    // Left to `auto`, the turbo voice reads digits itself and in many languages says another number than the text. With `on` the service
+    // writes them out in the language of the call first; the first sound comes about 0.1 s later where there is a number.
+    const q = new URLSearchParams({ model_id: this.o.model, output_format: this.o.outputFormat, apply_text_normalization: 'on' });
     if (this.o.languageCode) q.set('language_code', this.o.languageCode);
     const url = `${this.o.url}/v1/text-to-dialogue/multi-stream-input?${q}`, headers = { 'xi-api-key': this.o.key };
     const ws = this.o.connect ? this.o.connect(url, headers)
@@ -182,7 +184,7 @@ export class DialogueSocket extends EventEmitter {
       let m: Record<string, unknown>;
       try { if (binary) throw new Error('binary'); m = JSON.parse(String(data)); } catch { this.fail('synthesis_protocol_error'); return; }
       if (!m || typeof m !== 'object' || Array.isArray(m)) { this.fail('synthesis_protocol_error'); return; }
-      if (m.error !== undefined || m.message !== undefined) { this.fail(synthesisRefused(String(m.code ?? m.error ?? 'error'))); return; }
+      if (m.error !== undefined || m.message !== undefined) { this.fail(synthesisRefused(vendorErrorCode(m.code, m.error) ?? 'error')); return; }
       const context = this.contexts.get(String(m.context_id));
       if (context) context.receive(m);
     });

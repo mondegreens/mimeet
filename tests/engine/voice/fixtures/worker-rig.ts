@@ -146,7 +146,8 @@ export async function startWorkerRig(o: WorkerRigOptions = {}): Promise<WorkerRi
   const anthropic = new AnthropicMock({ ...o.anthropic, translations: o.translations ?? o.anthropic?.translations, timeline });
   const dialogue = new DialogueMock({ ...o.dialogue, timeline });
   const http = new DialogueHttpMock({ ...o.http, timeline });
-  const config = deepMerge({ voice_out: {} }, o.config ?? {});
+  // the notice to the other side has its own tests (p-worker-notice.ts): elsewhere it would be one more phrase in front of the test's own
+  const config = deepMerge({ voice_out: { notice: false } }, o.config ?? {});
   const settings = (exported(languagesModule, 'readVoiceSettings')(config) as { settings: Record<string, unknown> }).settings;
   const tunables = tunablesWith({ ...RIG_TUNABLES, ...o.tunables });
   const refs = { mic: makeSourceRef({ kind: 'mic', rate: SAMPLE_RATE }), remote: makeSourceRef({ kind: 'remote', rate: SAMPLE_RATE }) };

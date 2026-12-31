@@ -40,6 +40,11 @@ export function windowCommand(cmd: Record<string, unknown>): WindowCommand {
     case 'ptt_start': return { request: { cmd: 'voice_ptt', args: { on: true } } };
     case 'ptt_release': return { request: { cmd: 'voice_ptt', args: { on: false } } };
     case 'ptt': return cmd.state === 'down' || cmd.state === 'up' ? { request: { cmd: 'voice_ptt', args: { on: cmd.state === 'down' } } } : refused;
+    case 'voice_live_volume': {
+      const lane = laneOf(cmd.lane);
+      return lane && typeof cmd.volume === 'number' && cmd.volume >= 0 && cmd.volume <= 1
+        ? { request: { cmd: 'voice_live_volume', args: { lane, volume: cmd.volume } } } : refused;
+    }
     case 'recording_stop': return { request: { cmd: 'recording_stop', args: {} } };
     case 'voice_replay': {
       const lane = laneOf(cmd.lane), interval = text(cmd.interval_id);

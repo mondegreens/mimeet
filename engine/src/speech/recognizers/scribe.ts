@@ -12,6 +12,7 @@
 // sound since the last one ends the session (`commit_throttled`; the service documentation does not mention it).
 import { Recognizer } from './recognizer.ts';
 import { RecognizerSocket } from './socket.ts';
+import { withPlainStops } from '../plain-stops.ts';
 import type { ScribeCommitProfile } from '../../voice/interfaces.ts';
 import type { ProviderWord, WireChunk } from '../../voice/source-events.ts';
 
@@ -51,15 +52,21 @@ export type ScribeOptions = { url: string; key: string; startSample: number; sam
   /** open text this old may be ended at a pause as a finished piece */
   pieceAfterMs: number;
   keyterms: string[]; openTimeoutMs: number; pingEveryMs: number;
+  /** the languages to expect, base codes; none, and it guesses among all it knows, wrongly for many a short phrase. A phrase in
+   *  another language keeps its words and is marked as one of these. */
+  languages?: readonly string[];
   /** commits still waiting for their metadata, at most */
   pendingMetadata: number };
 
-export function scribeUrl(o: Pick<ScribeOptions, 'url' | 'sampleRate' | 'profile' | 'keyterms'>): string {
+export function scribeUrl(o: Pick<ScribeOptions, 'url' | 'sampleRate' | 'profile' | 'keyterms' | 'languages'>): string {
   if (!SCRIBE_PCM_RATES.includes(o.sampleRate)) throw new Error(`format_unsupported: pcm_${o.sampleRate}`);
   checkKeyterms(o.keyterms);
   const q = new URLSearchParams({ model_id: 'scribe_v3_live', audio_format: `pcm_${o.sampleRate}`, commit_strategy: o.profile.strategy,
     end_of_turn_threshold: String(o.profile.end_of_turn_threshold), vad_silence_threshold_secs: String(o.profile.vad_silence_threshold_secs),
     include_timestamps: 'true', include_language_detection: 'true', diarize: 'true', multilang_mode: 'true' });
+  const [first, ...others] = o.languages ?? [];
+  if (first) q.set('language_code', first);
+  for (const language of others) q.append('secondary_languages', language);
   for (const term of o.keyterms) q.append('keyterms', term);
   return `${o.url}?${q}`;
 }
@@ -199,7 +206,7 @@ export class ScribeRecognizer extends Recognizer {
       commits_seen: this.commitsSeen } });
   }
   private onMessage(raw: string): void {
-    const m = JSON.parse(raw) as Record<string, unknown>;
+    const m = withPlainStops(JSON.parse(raw) as Record<string, unknown>);
     const type = String(m.message_type ?? '');
     if (SCRIBE_ERRORS.has(type)) { this.onError(type, String(m.error ?? m.message ?? '')); return; }
     switch (type) {

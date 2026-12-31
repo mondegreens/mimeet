@@ -5,6 +5,12 @@ import type { CommitCause, RecognizerProvider, SampleRange } from './interfaces.
 export type ProviderWord = { text: string; start_s: number; end_s: number; type: 'word' | 'spacing' | 'audio_event';
   speaker_id: string | null; logprob: number | null };
 export type ProviderPartial = { provider_session: string; text: string; language_code: string | null; turn_probability: number | null };
+/** The words of the open phrase that can no longer change and hold a finished clause: the provider has translated them. */
+export type ProviderClause = {
+  provider_session: string;
+  /** exactly as the commit of this phrase will hold it, from its character `from` on */
+  text: string; from: number; language_code: string | null; start_s: number; end_s: number;
+};
 export type ProviderCommitted = {
   provider_session: string;
   /** this commit's position in its session (1, 2, …): the join key of its later metadata */

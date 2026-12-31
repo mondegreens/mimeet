@@ -11,13 +11,15 @@ export type SonioxMockOptions = {
 export const SONIOX_MODEL = 'stt-rt-v6';
 export const START_FIELDS = [
   'model', 'audio_format', 'sample_rate', 'num_channels', 'language_hints', 'enable_language_identification',
-  'enable_endpoint_detection', 'max_endpoint_delay_ms', 'idle_timeout_ms', 'enable_reconnect', 'client_reference_id', 'context',
+  'enable_endpoint_detection', 'max_endpoint_delay_ms', 'idle_timeout_ms', 'enable_reconnect', 'client_reference_id', 'context', 'translation',
+  'enable_speaker_diarization',
 ];
 export const MAX_FRAME_BYTES = 2_097_144;
 export const MAX_CONTEXT_TOKENS = 8000;
 export const MAX_STREAM_AUDIO_MS = 300 * 60 * 1000;
 
-export type SonioxToken = { text: string; start_ms?: number; end_ms?: number; confidence?: number; is_final?: boolean; speaker?: string; language?: string };
+export type SonioxToken = { text: string; start_ms?: number; end_ms?: number; confidence?: number; is_final?: boolean; speaker?: string; language?: string;
+  translation_status?: 'original' | 'translation' | 'none'; source_language?: string };
 export type ReceivedMessage = { n: number; kind: 'audio' | 'empty_audio' | 'finalize' | 'keepalive' | 'end'; bytes: Buffer; connectionIndex: number };
 
 export function wordTokens(words: string[], startMs: number, wordMs = 280, speaker = '1', language = 'en', isFinal = true): SonioxToken[] {
@@ -25,6 +27,12 @@ export function wordTokens(words: string[], startMs: number, wordMs = 280, speak
     text: i === 0 ? word : ` ${word}`, start_ms: startMs + i * wordMs, end_ms: startMs + i * wordMs + wordMs - 20,
     confidence: 0.9, is_final: isFinal, speaker, language,
   }));
+}
+
+/** A finished clause as a translating session sends it: its words, then their translation, which has no times. */
+export function clauseTokens(words: string[], startMs: number, translation = words.join(' ').toUpperCase(), language = 'en', to = 'ru'): SonioxToken[] {
+  return [...wordTokens(words, startMs, 280, '1', language).map((t, i) => ({ ...t, text: i === 0 && startMs > 0 ? ` ${t.text}` : t.text, translation_status: 'original' as const })),
+    ...translation.split(' ').map((word) => ({ text: ` ${word}`, confidence: 0.9, is_final: true, language: to, source_language: language, translation_status: 'translation' as const }))];
 }
 
 export const END_TOKEN: SonioxToken = { text: '<end>', is_final: true };
@@ -99,7 +107,9 @@ export class SonioxStream {
     return this.responses.length === 0 ? this.seq + 1 : this.responses[0].seq;
   }
 
-  emit(tokens: SonioxToken[], extra: Record<string, unknown> = {}): number {
+  /** The service names speakers only in a session that asked for them. */
+  emit(said: SonioxToken[], extra: Record<string, unknown> = {}): number {
+    const tokens = this.config.enable_speaker_diarization === true ? said : said.map(({ speaker: _speaker, ...t }) => t);
     const body: Record<string, unknown> = { tokens, final_audio_proc_ms: Math.round(this.audioMs), total_audio_proc_ms: Math.round(this.audioMs), ...extra };
     let seq = 0;
     if (this.enableReconnect) {
@@ -290,6 +300,10 @@ export class SonioxMock extends MockServer {
     if (idle !== undefined && !(typeof idle === 'number' && idle >= 3000 && idle <= 20000)) return 'idle_timeout_ms out of range';
     const reference = config.client_reference_id;
     if (reference !== undefined && !(typeof reference === 'string' && reference.length <= 256)) return 'client_reference_id too long';
+    if (config.translation !== undefined) {
+      const { type, target_language: target, ...rest } = config.translation as Record<string, unknown>;
+      if (type !== 'one_way' || typeof target !== 'string' || !/^[a-z]{2,3}$/.test(target) || Object.keys(rest).length) return 'translation needs type one_way and a target_language';
+    }
     if (config.context !== undefined && JSON.stringify(config.context).length / 4 > MAX_CONTEXT_TOKENS) return 'context over 8000 tokens';
     return null;
   }

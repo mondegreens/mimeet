@@ -1,6 +1,7 @@
 // Two people talking over each other with both translations on, in real time, through the real worker process. Failures a person
 // meets: the translation of a long speaker starts only when they stop, or falls further and further behind; an interruption is
-// translated only after the other side's queue; words are lost, repeated or cut when both speak at once.
+// translated only after the other side's queue; the voice talks on over the one who interrupts, stops at a mere "yes", or does not go on;
+// words are lost, repeated or cut when both speak at once.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -15,10 +16,10 @@ import { waitFor } from './fixtures/wait.ts';
 import { CALL, CAPTURE, CLOSED, WorkerPeer, spawnWorker, workerHome } from './fixtures/worker-process.ts';
 
 const KEYS = { anthropic: 'test-anthropic-key', elevenlabs: 'test-elevenlabs-key' };
-/** The voice needs about a fifth more time than the person, as measured on a real call. */
+/** The voice needs about a fifth more time than the person. */
 const VOICE_FRAMES_PER_CHAR = 3200, TRANSLATION_MS = 500, VOICE_MS = 350;
 /** What the listener is promised. */
-const SHORT_REPLY_MS = 2000, FIRST_WORDS_MS = 10_000, AFTER_THE_LAST_WORD_MS = 9000;
+const SHORT_REPLY_MS = 2000, FIRST_WORDS_MS = 10_000, AFTER_THE_LAST_WORD_MS = 9000, GIVES_WAY_MS = 2500, GOES_ON_MS = 2500;
 
 const LONG = { at_ms: 1000, words: 60, clause: 7, breath_ms: 450 };
 // `mine` speaks for about half a minute without a full stop; the other side comes in twice on top of it, and at the end both answer at once
@@ -31,7 +32,7 @@ after(async () => { for (const step of cleanup.reverse()) await step(); });
 
 describe('two people talk over each other with both translations on', () => {
   const heard: Record<'speak' | 'listen', Heard[]> = { speak: [], listen: [] };
-  let started = 0, fake: FakeCapture, capture: WorkerPeer;
+  let started = 0, fake: FakeCapture, capture: WorkerPeer, held: Player['held'] = [];
   before(async () => {
     const scribe = new ScribeMock({ apiKey: KEYS.elevenlabs });
     const anthropic = new AnthropicMock({ apiKey: KEYS.anthropic, chunkChars: 12, chunkMs: 30,
@@ -39,8 +40,9 @@ describe('two people talk over each other with both translations on', () => {
     const dialogue = new DialogueServer({ apiKey: KEYS.elevenlabs, framesPerChar: VOICE_FRAMES_PER_CHAR, fragmentSizes: [9600], delayMs: () => VOICE_MS });
     await Promise.all([scribe.listen(), anthropic.listen(), dialogue.listen()]);
     cleanup.push(() => scribe.close(), () => anthropic.close(), () => dialogue.close());
+    // without the notice to the other side: the times below are of what the two people say
     const home = workerHome({
-      voice_out: { transport: 'api', urls: { dialogue: dialogue.endpoint, dialogue_http: CLOSED.http, anthropic: anthropic.endpoint } },
+      voice_out: { notice: false, transport: 'api', urls: { dialogue: dialogue.endpoint, dialogue_http: CLOSED.http, anthropic: anthropic.endpoint } },
       speech: { urls: { elevenlabs: scribe.endpoint, soniox: CLOSED.ws, deepgram: CLOSED.ws }, mic_primary: 'elevenlabs', remote_primary: 'elevenlabs' },
     });
     cleanup.push(() => home.remove());
@@ -59,7 +61,8 @@ describe('two people talk over each other with both translations on', () => {
     fake = new FakeCapture();
     fake.attach({ receipt: (m) => capture.send(m), progress: (m) => capture.send(m), cancelStatusReply: (m) => capture.send(m), pinResult: (m) => capture.send(m) },
       { callId: CALL, captureInstance: CAPTURE });
-    const player = new Player((key, frames) => { void fake.deliverTerminal(key, { rendered: frames }); });
+    const player = new Player((key, frames) => { void fake.deliverTerminal(key, { rendered: frames }); }, (key, frames) => { void fake.deliverProgress(key, { rendered: frames }); });
+    held = player.held;
     cleanup.push(() => player.stop());
     capture.onMessage = (m) => { fake.send(m); player.message(m); };
     const own = { mode: 'own', target: null, target_generation: 0, cut: null, voice_plan_id: null };
@@ -117,13 +120,19 @@ describe('two people talk over each other with both translations on', () => {
     assert.ok(voice.from - said.from_ms <= FIRST_WORDS_MS, `the first words came ${voice.from - said.from_ms} ms after they were begun`);
     assert.ok(voice.to - said.to_ms <= AFTER_THE_LAST_WORD_MS, `the voice went on for ${voice.to - said.to_ms} ms after the speaker stopped`);
   });
-  it('translates an interruption at once, while the other translation goes on', () => {
+  it('translates an interruption at once', () => {
     for (const said of theirs.turns.slice(0, 2)) {
       const voice = turn('listen', said.words);
       assert.ok(voice.from - said.to_ms <= SHORT_REPLY_MS, `"${said.words[0]}…" came ${voice.from - said.to_ms} ms after it was said`);
     }
-    const first = turn('listen', theirs.turns[0]!.words);
-    assert.ok(heard.speak.some((p) => at(p.from_ms) < first.to && at(p.to_ms) > first.from), 'the other translation waited');
+  });
+  it('gives way to the one who interrupts and then goes on, and never to a single word or on the side of the listener', () => {
+    const [interruption, oneWord] = theirs.turns, first = held[0];
+    assert.ok(first, 'the voice talked on over the interruption');
+    assert.ok(at(first.from_ms) > interruption!.from_ms && at(first.from_ms) - interruption!.from_ms <= GIVES_WAY_MS, `it gave way ${at(first.from_ms) - interruption!.from_ms} ms after the interruption began`);
+    assert.ok(at(first.to_ms) - interruption!.to_ms <= GOES_ON_MS, `it went on ${at(first.to_ms) - interruption!.to_ms} ms after the interruption ended`);
+    assert.ok(held.every((h) => h.lane === 'speak'), 'the listener waited for a translation');
+    assert.ok(!held.some((h) => at(h.from_ms) > oneWord!.from_ms && at(h.from_ms) < oneWord!.to_ms + 3000), 'it stopped for a single word');
   });
   it('translates both when they answer at the same moment', () => {
     for (const [lane, said] of [['speak', mine.turns[1]!], ['listen', theirs.turns[2]!]] as const) {

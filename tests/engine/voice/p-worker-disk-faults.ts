@@ -4,8 +4,8 @@
 // translation was never heard looks like every other line.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { dispositions, SAMPLE_RATE, startTranslating, withWorker, type LaneName, type WorkerRig } from './fixtures/worker-rig.ts';
-import { BOTH, echo, heard, HEARING, phrase, random, replay, run, saidCount, toldUnsaid, wait } from './fixtures/phrases.ts';
+import { dispositions, startTranslating, withWorker, type LaneName, type WorkerRig } from './fixtures/worker-rig.ts';
+import { BOTH, echo, heard, HEARING, phrase, random, replay, run, saidCount, sampleNow, toldUnsaid, wait } from './fixtures/phrases.ts';
 import type { JournalRecord } from './fixtures/journal-memory.ts';
 import type { AnthropicCall } from './mock-vendors/anthropic.ts';
 import { VoiceMarks, type VoiceMark } from '../../../engine/src/voice/marks.ts';
@@ -40,18 +40,20 @@ const inParts = { script: (call: AnthropicCall) => (call.source === OWN ? { kind
 describe('a side never goes silent because of one phrase', { concurrency: 8 }, () => {
   it('when the language turns out to be the listener\'s own while the first translated words are being saved', run({ anthropic: inParts }, async (rig) => {
     await startTranslating(rig, HEARING);
+    // the translation of the first phrase sounds over it, so the listener has it from the voice alone
+    const at = sampleNow();
     let said: Awaited<ReturnType<typeof phrase>> | null = null, told = false;
     aroundCommits(rig, async (records, write) => {
       const cursors = await write();
       if (told || !said || !records.some((r) => r.kind === 'target_range' && payload(r).last === false)) return cursors;
       told = true;
-      const at = 10 * SAMPLE_RATE;
       void rig.worker.metadata('listen', { final: said.key, revision: 1, kind: 'timestamps', received_host_ns: String(process.hrtime.bigint()), language: { bcp47: 'ru', vendor_code: 'ru' },
         words: OWN.split(' ').map((text, i) => ({ text, start_frame: at + i * 12000, end_frame: at + (i + 1) * 12000 - 1, type: 'word', speaker_id: 's', logprob: null })) }, said.final, said.cursor);
       return cursors;
     });
     // the first phrase places the talk after the moment translation was turned on; later ones need no times to be translated
     await phrase(rig, 'listen', 'one one');
+    await saidCount(rig, 1);
     said = await phrase(rig, 'listen', OWN, { words: false });
     await waitFor(() => told, 5000, 'the first translated words saved');
     await phrase(rig, 'listen', 'two two');

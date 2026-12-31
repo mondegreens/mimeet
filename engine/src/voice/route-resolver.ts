@@ -7,6 +7,7 @@ import fs from 'node:fs';
 const modelTransport = (): string => 'api';
 import { OBSERVE, readCostPolicy } from '../models/cost-governor.ts';
 import { pricesFile } from '../models/spend.ts';
+import { langTitle } from '../speech/lang.ts';
 import type { SourceCapabilities, Capability, CloudProvider } from './source-resolver.ts';
 import { parseTarget } from './language-tag.ts';
 import {
@@ -91,7 +92,10 @@ export const ROUTE_MANIFEST: RouteManifest = {
     { model: 'eleven_v3', endpoint: 'dialogue_http_stream', output_format: 'pcm_48000', languages: V3_ONLY_LANGUAGES, checked: '2026-12-19',
       source: 'https://elevenlabs.io/docs/overview/models' },
   ],
-  stock_voices: { lower: 'pNInz6obpgDQGcFmaJgB', higher: 'EXAVITQu4vr4xnSDxMaL' },
+  // ElevenLabs' own library voices that it does not withdraw ("Infinity" voices): Adam - Dominant, Firm and Talia - Warm Soft Guide.
+  // Its Default voices end on 31 December 2026. The first phrase in a library voice adds it to the person's own voices by itself.
+  // https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices
+  stock_voices: { lower: 'eGSd0uV8dNQnZuEEX9lu', higher: 'OZ0L6eISlOejga3XjDFt' },
   aliases: [
     { from: 'tl', to: 'fil', evidence: 'ElevenLabs publishes Filipino as fil; Filipino is the standard form of Tagalog' },
     { from: 'fil', to: 'tl', evidence: 'Soniox publishes Tagalog as tl; Filipino is the standard form of Tagalog' },
@@ -170,11 +174,6 @@ export function synthesisRoute(tag: string, manifest: RouteManifest = ROUTE_MANI
   return { status: recognized ? 'unavailable' : 'not_established', reason: 'target_unsupported' };
 }
 
-const LABELS = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'code' });
-function labelOf(tag: string): string {
-  try { return LABELS.of(tag) ?? tag; } catch { return tag; }
-}
-
 export type TargetOptionsInput = { priced: (model: string) => boolean; saved: readonly string[]; manifest?: RouteManifest };
 
 /** Both menus' options: every language a synthesis model speaks, every language only a recognizer knows (unavailable as a target),
@@ -189,7 +188,7 @@ export function targetOptionsFrom(input: TargetOptionsInput): TargetOption[] {
     const route = synthesisRoute(bcp47, manifest);
     const routable = 'model' in route;
     const status: RouteStatus = routable && !input.priced(route.model) ? 'price_unknown' : route.status;
-    options.set(bcp47, { bcp47, label: labelOf(bcp47), lanes: routable ? ['speak', 'listen'] : [], status,
+    options.set(bcp47, { bcp47, label: langTitle(bcp47), lanes: routable ? ['speak', 'listen'] : [], status,
       reason: routable ? null : route.reason, manifest_date: manifest.date });
   };
   for (const model of manifest.synthesis) for (const language of model.languages) add(language.tag);

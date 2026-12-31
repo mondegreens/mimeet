@@ -46,6 +46,6 @@ Without an Anthropic key, the meeting has its transcript, and the notes are writ
 
 ## Where meetings are stored
 
-Every meeting is a folder in your meetings folder: `~/meetings` unless you chose another in Settings › General › **Meetings folder** (**Change…**, **Show in Finder**). The notes are in `after.md`, the transcript in `live/transcript.jsonl`.
+Every meeting is a folder in your meetings folder: `~/meetings` unless you chose another in Settings › Meetings › **Meetings folder** (**Change…**, **Show in Finder**). The notes are in `after.md`, the transcript in `live/transcript.jsonl`.
 
 To delete a meeting, Control-click it in the sidebar and choose **Move to Trash**.

@@ -33,6 +33,8 @@ export class RecordingSink {
   metadata(...args: unknown[]): void { this.record('metadata', args); }
   timingUnknown(...args: unknown[]): void { this.record('timingUnknown', args); }
   partial(...args: unknown[]): void { this.record('partial', args); }
+  clause(...args: unknown[]): void { this.record('clause', args); }
+  phraseEmpty(...args: unknown[]): void { this.record('phraseEmpty', args); }
   status(...args: unknown[]): void { this.record('status', args); }
   fault(...args: unknown[]): void { this.record('fault', args); }
   recovered(...args: unknown[]): void { this.record('recovered', args); }

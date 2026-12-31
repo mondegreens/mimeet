@@ -56,6 +56,8 @@ export class UnigramTokenizer {
     }
     return -1;
   }
+  /** The log-probability of the text's best split into pieces. */
+  scoreOf(text: string): number { return this.encode(text).slice(1, -1).reduce((sum, id) => sum + this.score[id], 0); }
   encode(text: string, maxTokens = 512): number[] {
     const norm = '▁' + text.normalize('NFKC').replace(/\s+/g, ' ').trim().replace(/ /g, '▁');
     const n = norm.length;
@@ -90,6 +92,9 @@ export class E5Embedder {
     this.session = await this.ort.InferenceSession.create(path.join(this.dir, 'model_int8.onnx'), { executionProviders: ['cpu'], intraOpNumThreads: 2 });
   }
   get ready(): boolean { return !!this.session; }
+  /** How usual a word is, as the log-probability the tokenizer's vocabulary gives it (learnt from text in about 100 languages):
+   *  about -7 for "the", -9 for "как", below -13 for "fee" or "discount". */
+  wordScore(word: string): number { return this.tok!.scoreOf(word); }
   /** kind 'query' for questions (symmetric matching uses "query: " on both sides, per the e5 card), 'passage' for documents. */
   async embed(texts: string[], kind: 'query' | 'passage' = 'query'): Promise<Float32Array[]> {
     const t0 = performance.now();

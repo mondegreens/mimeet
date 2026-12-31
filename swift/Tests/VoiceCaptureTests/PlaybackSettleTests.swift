@@ -14,7 +14,8 @@ final class PlaybackSettleTests: XCTestCase {
     }
 
     /// Queues one finished parent of `frames` frames at `format`, then plays it out through the simulated device.
-    private func playOut(_ rig: PlaybackFixture, frames: Int, format: PCMFormat, epoch: Int64 = 1, speed: Double? = nil) throws -> Playout {
+    private func playOut(_ rig: PlaybackFixture, frames: Int, format: PCMFormat, epoch: Int64 = 1, speed: Double? = nil,
+                         callbacks: Int = 80) throws -> Playout {
         let page = try rig.writePage("page-1", frames: frames)
         XCTAssertEqual(rig.playback.accept(rig.block(first: 0, frames: Int64(frames), page: "page-1", file: page, epoch: epoch, format: format), speed: speed),
                        .accepted)
@@ -23,7 +24,7 @@ final class PlaybackSettleTests: XCTestCase {
         rig.playback.parentEnd(end)
         let schedule = try XCTUnwrap(rig.playback.lanes.speak.schedule)
         var out = Playout()
-        for _ in 0..<80 {
+        for _ in 0..<callbacks {
             rig.clock.ns += 50_000_000
             for event in rig.playback.pump() {
                 if case let .terminal(receipt) = event { out.terminals.append(receipt) }
@@ -52,10 +53,12 @@ final class PlaybackSettleTests: XCTestCase {
     /// The worker gives each phrase its own speed, so the voice keeps the pace of the person it speaks for; ignored, the voice falls
     /// further behind with every phrase. The receipt still counts the phrase's own frames, all of them.
     func testAPhraseIsPlayedAtTheSpeedItCameWith() throws {
-        let rig = try PlaybackFixture()
-        let played = try playOut(rig, frames: 24_000, format: format48k, speed: 1.2)
-        XCTAssertLessThanOrEqual(abs(played.pulled.count - 20_000), 2, "the device received \(played.pulled.count) frames")
-        XCTAssertEqual(played.terminals.first?.counters.renderedThrough, 24_000)
+        // 1.2 is the most the worker asks for (`voice.pace_max`); the player keeps to what it is given
+        for (speed, expected) in [(1.2, 20_000), (1.4, 17_143)] {
+            let played = try playOut(PlaybackFixture(), frames: 24_000, format: format48k, speed: speed)
+            XCTAssertLessThanOrEqual(abs(played.pulled.count - expected), 2, "the device received \(played.pulled.count) frames at \(speed)")
+            XCTAssertEqual(played.terminals.first?.counters.renderedThrough, 24_000)
+        }
         XCTAssertEqual(try playOut(PlaybackFixture(), frames: 4_800, format: format48k).pulled.count, 4_800, "a phrase without a speed")
     }
 
@@ -76,5 +79,20 @@ final class PlaybackSettleTests: XCTestCase {
         let played = try playOut(rig, frames: 4_800, format: format48k, epoch: 2)
         let expected = 4_800 * 44_100 / 48_000
         XCTAssertLessThanOrEqual(abs(played.pulled.count - expected), 2, "the device received \(played.pulled.count) frames, expected \(expected)")
+    }
+
+    /// Whatever its length and speed, a phrase that played to its end on a 44.1 kHz headset is reported as played whole. A report
+    /// that is a fraction of a millisecond short marks the line "translation cut short" and shows a red warning over the call.
+    func testAPhrasePlayedToItsEndOnA44kHeadsetIsReportedWhole() throws {
+        for speed in [1.0, 1.08, 1.2] {
+            for frames in [25_920, 83_520, 102_720, 103_200, 151_680, 164_160] {
+                let rig = try PlaybackFixture()
+                _ = try rig.playback.prepareOutput(lane: .speak, rate: 44_100, latencyNs: 10_000_000, epoch: 2)
+                let played = try playOut(rig, frames: frames, format: format48k, epoch: 2, speed: speed, callbacks: 500)
+                XCTAssertEqual(played.terminals.map(\.counters.renderedThrough), [Int64(frames)], "\(frames) frames at \(speed)")
+                let expected = Double(frames) * 44_100 / 48_000 / speed
+                XCTAssertLessThan(abs(Double(played.pulled.count) - expected), 45, "the device received \(played.pulled.count) frames of \(Int(expected))")
+            }
+        }
     }
 }

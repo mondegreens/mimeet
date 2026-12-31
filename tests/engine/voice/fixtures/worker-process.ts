@@ -79,12 +79,13 @@ export class WorkerPeer {
   static async connect(sock: string, boundMs = 10_000): Promise<WorkerPeer> {
     await waitFor(() => fs.existsSync(sock), boundMs, 'the worker socket');
     const peer = new WorkerPeer();
-    // a killed worker leaves its socket file behind until the next one takes the path over: a refused connection is tried again
+    // a killed worker leaves its socket file behind until the next one takes the path over: a refused connection,
+    // or a file gone in between, is tried again
     const until = Date.now() + boundMs;
     for (;;) {
       const refused = await new Promise<boolean>((resolve, reject) => {
         peer.socket = net.createConnection(sock, () => resolve(false));
-        peer.socket.once('error', (error: NodeJS.ErrnoException) => (error.code === 'ECONNREFUSED' && Date.now() < until ? resolve(true) : reject(error)));
+        peer.socket.once('error', (error: NodeJS.ErrnoException) => (['ECONNREFUSED', 'ENOENT'].includes(error.code ?? '') && Date.now() < until ? resolve(true) : reject(error)));
       });
       if (!refused) break;
       peer.socket.destroy();
@@ -114,7 +115,8 @@ export class WorkerPeer {
     return this.replyTo(requestId)!;
   }
   /** Capture's heartbeat, which keeps its authority over the worker alive while a test waits. */
-  startHeartbeat(everyMs = 200): void { this.beat ??= setInterval(() => this.send(heartbeat()), everyMs); }
+  /** `hostNs`: the time the recorder tells, when the scene has a clock of its own. */
+  startHeartbeat(everyMs = 200, hostNs?: () => string): void { this.beat ??= setInterval(() => this.send({ ...heartbeat(), ...(hostNs ? { host_ns: hostNs() } : {}) }), everyMs); }
   close(): void { clearInterval(this.beat); this.socket.destroy(); }
 }
 

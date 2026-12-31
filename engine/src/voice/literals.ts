@@ -1,7 +1,8 @@
 // Text that goes to a voice. The translated text is kept exactly as the translator wrote it; what the voice receives differs only
 // where the synthesis models would read characters as control syntax: square brackets (performance tags), slashes (phoneme
 // notation), angle brackets and braces (markup). Each such character is spoken by its name in the target language, so "[laughs]"
-// is said, never performed, and every other character passes unchanged. Every span of the voice text maps back to the target text
+// is said, never performed. The full stops inside a row of one repeated word ("Yes. Yes. Yes.") become commas, so that a quick
+// answer is said in one breath; every other character passes unchanged. Every span of the voice text maps back to the target text
 // in UTF-16 and grapheme offsets, and a reassembly that loses, changes or adds anything is refused.
 import { InterfaceError, graphemeBoundaries, type SampleRange, type SpeechRepresentation, type FinalKey } from './interfaces.ts';
 
@@ -58,6 +59,13 @@ export function checkLabels(controls: string[], labels: unknown): SpokenLabels {
   return out;
 }
 
+/** The full stop between a word and the same word again. A single letter with a stop is an initial, unless its script writes words so. */
+const STOP_IN_A_ROW = /(?<![\p{L}\p{M}\p{N}])(\p{L}[\p{L}\p{M}]+|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])([.。])(?=\s*\1[.。,，](?!\2))/giu;
+/** The same for a word of one letter, where no name follows the row. */
+const STOP_IN_A_ROW_OF_LETTERS = /(?<![\p{L}\p{M}\p{N}.])(\p{L})\.(?=(?:\s+\1\.)*\s+\1\.?\s*$)/giu;
+const inOneBreath = (text: string): string => text.replace(STOP_IN_A_ROW, (_, word: string, stop: string) => word + (stop === '。' ? '，' : ','))
+  .replace(STOP_IN_A_ROW_OF_LETTERS, '$1,');
+
 /** The voice text for a target text, with its span map. `labels` must name every control character the text contains and nothing
  *  else; they are checked here, whoever supplied them. */
 export function speechRepresentation(target: string, sourceIds: FinalKey[], version: number, labels: SpokenLabels): SpeechRepresentation {
@@ -65,7 +73,7 @@ export function speechRepresentation(target: string, sourceIds: FinalKey[], vers
   const spans = tokenizeControls(target);
   const targetG = graphemeIndex(target);
   const pieces: { speech: string; span: ControlSpan }[] = spans.map((span) => {
-    if (span.kind === 'verbatim') return { speech: span.text, span };
+    if (span.kind === 'verbatim') return { speech: inOneBreath(span.text), span };
     const label = labels[span.text];
     if (!label) throw new InterfaceError('literal_check_failed', 'missing label');
     return { speech: ` ${label} `, span };
@@ -80,7 +88,7 @@ export function speechRepresentation(target: string, sourceIds: FinalKey[], vers
     return {
       target: { utf16: span.utf16, grapheme: { first: targetG(span.utf16.first), end_exclusive: targetG(span.utf16.end_exclusive) } },
       speech: { utf16: speechRange, grapheme: { first: speechG(speechRange.first), end_exclusive: speechG(speechRange.end_exclusive) } },
-      kind: span.kind === 'verbatim' ? 'verbatim' as const : 'delimiter' as const,
+      kind: span.kind === 'delimiter' ? 'delimiter' as const : speech === span.text ? 'verbatim' as const : 'spoken_form' as const,
     };
   });
   if (spans.map((s) => s.text).join('') !== target) throw new InterfaceError('literal_check_failed', 'span lost');
@@ -133,12 +141,26 @@ function pairNumbers(some: readonly Set<string>[], all: readonly Set<string>[]):
   return some.every((_, i) => pair(i, new Set()));
 }
 
-/** What a translation may have changed: a number of the source (dropped, added or of another value), or a glossary term the source
- *  contains. Null when it kept them. */
+const WRITTEN_WITH_SPACES = String.raw`(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}])[\p{L}\p{M}\p{N}]`;
+/** Whether a text holds this name as a word: "Mark" is not in "Markt". In a script without spaces any neighbour may be another word. */
+export function holdsName(text: string, name: string): boolean {
+  if (!name || !text.includes(name)) return false;
+  return new RegExp(`(?<!${WRITTEN_WITH_SPACES})${name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?!${WRITTEN_WITH_SPACES})`, 'u').test(text);
+}
+
+/** Whether a translation does not hold a glossary name of its source as it is written there. */
+export function losesName(source: string, target: string, glossary: readonly string[]): boolean {
+  return glossary.some((name) => holdsName(source, name) && !target.includes(name));
+}
+/** Whether a translation holds a written number its source does not. One that is only missing is no sign of a fault: it is there in words,
+ *  which no code can read ("half past 6" is "halb sieben", "10 past 3" is "las tres y diez"). */
+export function holdsAnotherNumber(source: string, target: string): boolean {
+  return !pairNumbers(numberForms(target), numberForms(source));
+}
+/** What a translation may have changed: a number the source does not have, or a glossary name the source holds. Null when neither. */
 export function literalDoubt(source: string, target: string, glossary: readonly string[]): 'numbers' | 'names' | null {
-  const a = numberForms(source), b = numberForms(target);
-  if (a.length !== b.length || !pairNumbers(a, b)) return 'numbers';
-  return glossary.some((term) => term && source.includes(term) && !target.includes(term)) ? 'names' : null;
+  if (holdsAnotherNumber(source, target)) return 'numbers';
+  return losesName(source, target, glossary) ? 'names' : null;
 }
 
 /** Spans no boundary may fall inside: URLs, addresses, numbers with separators, identifiers joined by punctuation. */

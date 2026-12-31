@@ -1,6 +1,7 @@
 // A conversation in real time for the voice path: people who speak into the rings word by word, a recognizer that hears the words
 // from the audio it is really sent, and a capture that plays the voice at its real length. The delays are those of the services on a
 // real call; the words are made up.
+import { execFileSync } from 'node:child_process';
 import type { ScribeMock, ScribeSession, ScribeWord } from '../mock-vendors/scribe.ts';
 import type { RingWriter } from './ring-writer.ts';
 
@@ -117,16 +118,30 @@ export class Hearer {
   }
 }
 
-type Playing = { key: string; lane: string; rate: number; speed: number; written: number; position: number; final: number | null; from_ms: number | null };
-export type Played = { key: string; lane: string; from_ms: number; to_ms: number; speed: number };
+type Playing = { key: string; lane: string; rate: number; speed: number; written: number; position: number; final: number | null; from_ms: number | null; parts: Part[]; dry: boolean };
+/** 16-bit mono played `speed` times faster at its own pitch, as capture plays it: skipping samples would raise the voice too. */
+export function atSpeed(pcm: Buffer, rate: number, speed: number): Buffer {
+  if (speed === 1 || !pcm.length) return pcm;
+  const raw = ['-f', 's16le', '-ar', String(rate), '-ac', '1'];
+  return execFileSync('ffmpeg', ['-v', 'error', ...raw, '-i', '-', '-af', `atempo=${speed}`, ...raw, '-'], { input: pcm, maxBuffer: 256 << 20, timeout: 30_000 });
+}
+/** Sound heard without a break: when it began and which frames of the phrase it was. */
+export type Part = { at_ms: number; first: number; end: number };
+export type Played = { key: string; lane: string; from_ms: number; to_ms: number; speed: number; parts: Part[] };
 /** Plays each lane's phrases one after another for as long as they really last, both lanes at the same time. */
 export class Player {
   readonly played: Played[] = [];
+  /** when a voice was silent because it was held, with sound still to play */
+  readonly held: { lane: string; from_ms: number; to_ms: number }[] = [];
   private readonly lanes = new Map<string, Playing[]>();
+  private readonly heldUntil = new Map<string, number>();
   private readonly done: (key: string, frames: number) => void;
+  private readonly progress: ((key: string, frames: number) => void) | undefined;
+  private told = Date.now();
   private readonly timer: NodeJS.Timeout;
   private last = Date.now();
-  constructor(done: (key: string, frames: number) => void) { this.done = done; this.timer = setInterval(() => this.play(), 10); }
+  /** `progress`: told of every phrase being played, each 100 ms */
+  constructor(done: (key: string, frames: number) => void, progress?: (key: string, frames: number) => void) { this.done = done; this.progress = progress; this.timer = setInterval(() => this.play(), 10); }
   stop(): void { clearInterval(this.timer); }
   message(m: Record<string, any>): void {
     if (m.type === 'pcm_block') {
@@ -134,23 +149,37 @@ export class Player {
       const lane = this.lanes.get(b.lane) ?? [];
       this.lanes.set(b.lane, lane);
       let p = lane.find((x) => x.key === key);
-      if (!p) lane.push(p = { key, lane: b.lane, rate: b.format.sample_rate, speed: m.speed ?? 1, written: 0, position: 0, final: null, from_ms: null });
+      if (!p) lane.push(p = { key, lane: b.lane, rate: b.format.sample_rate, speed: m.speed ?? 1, written: 0, position: 0, final: null, from_ms: null, parts: [], dry: true });
       p.written = b.first_frame + b.frame_count;
     }
+    if (m.type === 'hold_voice') this.heldUntil.set(m.lane, Date.now() + m.hold_ms);
     if (m.type === 'parent_end') for (const lane of this.lanes.values()) for (const p of lane) if (p.key === m.parent_key) p.final = m.final_frame_count;
   }
   private play(): void {
     const now = Date.now(), ms = now - this.last;
     this.last = now;
+    const telling: Playing[] = [];
     for (const lane of this.lanes.values()) {
       const p = lane[0];
       if (!p) continue;
+      if (now < (this.heldUntil.get(p.lane) ?? 0)) {
+        const held = this.held.at(-1);
+        if (held?.lane === p.lane && now - held.to_ms < 100) held.to_ms = now; else this.held.push({ lane: p.lane, from_ms: now, to_ms: now });
+        continue;
+      }
       p.from_ms ??= now;
+      const before = p.position;
       p.position = Math.min(p.written, p.position + ms * p.rate * p.speed / 1000);
+      // a phrase whose next words are not voiced yet is silent until they are
+      if (p.dry && p.position > before) p.parts.push({ at_ms: now, first: before, end: before });
+      if (p.position > before) p.parts.at(-1)!.end = p.position;
+      p.dry = p.position >= p.written;
+      if (this.progress && now - this.told >= 100 && p.position > before && !(p.final !== null && p.position >= p.final)) { telling.push(p); }
       if (p.final === null || p.position < p.final) continue;
       lane.shift();
-      this.played.push({ key: p.key, lane: p.lane, from_ms: p.from_ms, to_ms: now, speed: p.speed });
+      this.played.push({ key: p.key, lane: p.lane, from_ms: p.from_ms, to_ms: now, speed: p.speed, parts: p.parts });
       this.done(p.key, p.final);
     }
+    if (telling.length) { this.told = now; for (const p of telling) this.progress!(p.key, Math.floor(p.position)); }
   }
 }

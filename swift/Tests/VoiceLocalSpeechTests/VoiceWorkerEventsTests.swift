@@ -52,6 +52,24 @@ final class VoiceWorkerEventsTests: XCTestCase {
         XCTAssertEqual((object["source_ref"] as? [String: Any])?["view_id"] as? String, TestRefs.localViewId(.mic))
     }
 
+    // Mutant: the first moment of a sound is told as speech, and a cough stops a voice
+    func testTheFirstMomentOfASoundIsAnEmptyRangeThatIsNotSpeech() throws {
+        let object = try soundOf(kind: "start", sample: 1_000)
+        XCTAssertEqual(range(object), [1_000, 1_000])
+        XCTAssertEqual(object["speech"] as? Bool, false)
+    }
+    // Mutant: the end of a sound is lost on the way, or told as another beginning, and a stopped voice waits for the slower detector
+    func testTheEndOfASoundIsTheWholeRangeFromItsStartAndNotSpeech() throws {
+        _ = try soundOf(kind: "start", sample: 1_000)
+        let object = try soundOf(kind: "end", sample: 5_000)
+        XCTAssertEqual(range(object), [1_000, 5_000])
+        XCTAssertEqual(object["speech"] as? Bool, false)
+        XCTAssertNil(payload(translate("sound", obj(["channel": "mic", "epoch": 7_654, "kind": "end", "sample": 6_000])), "vad"))
+    }
+    private func soundOf(kind: String, sample: Int) throws -> [String: Any] {
+        try VoiceWire.object(try XCTUnwrap(payload(translate("sound", obj(["channel": "mic", "epoch": 7_654, "kind": kind, "sample": sample])), "vad") as? LocalVad))
+    }
+
     // Mutant: a speech end is sent as the end sample alone
     // (the detectors send the start sample only with the start; the end carries its own sample)
     func testASpeechEndIsTheWholeRangeFromItsStart() throws {

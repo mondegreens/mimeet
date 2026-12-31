@@ -91,6 +91,38 @@ final class RingFollower {
         if case .ok(let s, _) = r.read(from: first, count: Int(last - first + 1)) { return s }
         return nil
     }
+    enum Held: Equatable { case samples([Int16], first: UInt64); case notYet; case gone }
+    /// A span with up to `context` samples on either side, as much of the context as the ring holds. `notYet`: the end of the span is
+    /// still on its way from the devices, and a moment later it is here; `gone`: it never will be.
+    func held(epoch e: UInt64, first: UInt64, last: UInt64, context: UInt64) -> Held {
+        epochLock.lock(); let opened = reader, current = publishedEpoch; epochLock.unlock()
+        guard let r = opened, e == current, last >= first, last - first < r.capacity else { return .gone }
+        let before = first > context ? first - context : 0
+        for (from, to) in [(before, last + context), (before, last), (first, last)] {
+            switch r.read(from: from, count: Int(to - from + 1)) {
+            case .ok(let samples, _): return .samples(samples, first: from)
+            case .notYet where from == first && to == last: return .notYet
+            case .notYet, .overrun: continue
+            }
+        }
+        return .gone
+    }
+    /// The same for the talk key, let go this very moment: `done` gets the span as soon as its end is written, or after `limitMs` the
+    /// part of it that is. Asked and answered on `queue`, which is never blocked.
+    func heldWhenWritten(epoch e: UInt64, first: UInt64, last: UInt64, context: UInt64, limitMs: Int = 500, on queue: DispatchQueue,
+                         done: @escaping (Held) -> Void) {
+        let now = held(epoch: e, first: first, last: last, context: context)
+        guard now == .notYet else { done(now); return }
+        guard limitMs > 0 else {
+            epochLock.lock(); let written = reader?.snapshot()?.writeIndex ?? 0; epochLock.unlock()
+            done(written > first ? held(epoch: e, first: first, last: written - 1, context: context) : .gone)
+            return
+        }
+        queue.asyncAfter(deadline: .now() + .milliseconds(Self.lookAgainMs)) { [self] in
+            heldWhenWritten(epoch: e, first: first, last: last, context: context, limitMs: limitMs - Self.lookAgainMs, on: queue, done: done)
+        }
+    }
+    private static let lookAgainMs = 20
     /// A span given by host times, in this ring's samples, through the anchor its header carries: capture measures the talk key in
     /// host time, and this ring's numbering is its own. nil before a ring is open or when the span starts before the anchor.
     func span(fromHostNs start: UInt64, toHostNs end: UInt64) -> (epoch: UInt64, first: UInt64, last: UInt64, rate: Double)? {

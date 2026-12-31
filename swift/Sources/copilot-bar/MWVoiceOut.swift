@@ -8,7 +8,7 @@ import CryptoKit
 import SwiftUI
 
 enum VirtualMic {
-    struct Device: Identifiable, Hashable { let uid: String; let name: String; let virtual: Bool; var id: String { uid } }
+    struct Device: Identifiable, Hashable { let uid: String; let name: String; var id: String { uid } }
     private struct Found { let uid: String; let name: String; let virtual: Bool; let input: Bool; let output: Bool }
     private static func found() -> [Found] {
         var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
@@ -33,16 +33,17 @@ enum VirtualMic {
         return ids.map { Found(uid: str($0, kAudioDevicePropertyDeviceUID), name: str($0, kAudioObjectPropertyName),
                                virtual: transport($0) == kAudioDeviceTransportTypeVirtual,
                                input: has($0, kAudioObjectPropertyScopeInput), output: has($0, kAudioObjectPropertyScopeOutput)) }
-            .filter { !$0.uid.isEmpty && !$0.uid.hasPrefix("io.meetingcopilot.") }
+            // devices an app makes for itself while it plays are nothing a person can choose
+            .filter { !$0.uid.isEmpty && !$0.uid.hasPrefix("io.meetingcopilot.") && !$0.uid.hasPrefix("CADefaultDeviceAggregate") }
     }
-    /// Output devices that a call app could hear as a microphone: virtual loopback devices (BlackHole and the like) come first.
+    /// The virtual loopback devices (BlackHole and the like): what is played into one, a call app hears as its microphone. A headset
+    /// has a microphone and speakers too, but the voice played into it reaches only the person wearing it.
     static func outputs() -> [Device] {
-        found().filter { $0.input && $0.output }.map { Device(uid: $0.uid, name: $0.name, virtual: $0.virtual) }
-            .sorted { ($0.virtual ? 0 : 1, $0.name) < ($1.virtual ? 0 : 1, $1.name) }
+        found().filter { $0.virtual && $0.input && $0.output }.map { Device(uid: $0.uid, name: $0.name) }.sorted { $0.name < $1.name }
     }
     /// Real devices for one direction: where Listen as plays (`output`) or the microphone Speak as hears (`input`).
     static func physical(input: Bool) -> [Device] {
-        found().filter { !$0.virtual && (input ? $0.input : $0.output) }.map { Device(uid: $0.uid, name: $0.name, virtual: false) }
+        found().filter { !$0.virtual && (input ? $0.input : $0.output) }.map { Device(uid: $0.uid, name: $0.name) }
             .sorted { $0.name < $1.name }
     }
     static let defaultUID = "BlackHole2ch_UID"
@@ -206,9 +207,9 @@ struct VoiceOutSettings: View {
     @ObservedObject private var voiceSheet = VoiceSheet.shared
     @ObservedObject private var installer = VirtualMicInstaller.shared
     private func val<T>(_ k: String, _ d: T) -> T { cfg[k] as? T ?? d }
-    private func set(_ k: String, _ v: Any) {
-        do { try Config.set("voice_out", k, v); cfg[k] = v; note = "Saved. It applies from the next call." }
-        catch { note = "Could not save: \(error.localizedDescription)"; Log.shared.event("window_config_failed", ["key": "voice_out.\(k)"]) }
+    @discardableResult private func set(_ k: String, _ v: Any, note saved: String = "Saved. It applies from the next call.") -> Bool {
+        do { try Config.set("voice_out", k, v); cfg[k] = v; note = saved; return true }
+        catch { note = "Could not save: \(error.localizedDescription)"; Log.shared.event("window_config_failed", ["key": "voice_out.\(k)"]); return false }
     }
     /// A device picker's choice: a device UID, or none for the system default (pinned by capture when the call starts).
     private func deviceBinding(_ key: String) -> Binding<String> {
@@ -227,92 +228,91 @@ struct VoiceOutSettings: View {
         if !chosen.isEmpty && !list.contains(where: { $0.uid == chosen }) { Text("\(chosen) (not connected)").tag(chosen) }
         ForEach(list) { Text($0.name).tag($0.uid) }
     }
+    /// No virtual microphone yet: one button that installs it, and what is happening while it does.
+    @ViewBuilder private func installRow(_ device: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button(installer.step == .downloading ? "Downloading…" : "Install BlackHole 2ch…") {
+                    installer.request(uid: device) { refresh(); note = "The virtual microphone is installed." }
+                }.disabled(installer.step == .downloading || installer.step == .installing).cov("settings.voice_out.install")
+                Button("Check Again") { refresh() }
+            }.controlSize(.large)
+            switch installer.step {
+            case .idle: Text("macOS asks for your password once. Not during a call: the sound stops for a second.").font(.subheadline).foregroundStyle(.secondary)
+            case .downloading: Text("Downloading and checking the installer…").font(.subheadline).foregroundStyle(.secondary)
+            case .installing: Text("Type your Mac password when macOS asks.").font(.subheadline).foregroundStyle(.secondary)
+            case .failed(let why):
+                Text("Could not install it: \(why). You can install it from its own site, or in Terminal: \(VirtualMic.installCommand)").font(.subheadline).foregroundStyle(.red).textSelection(.enabled)
+                SwiftUI.Link("Open the BlackHole site", destination: VirtualMic.homepage).font(.subheadline)
+            }
+        }
+    }
     var body: some View {
         let device = val("device", VirtualMic.defaultUID)
         let found = devices.first { $0.uid == device }
-        Form {
-            Section {
-                Text("Translate calls both ways. **Listen as**: you hear the other side in your language. **Speak as**: they hear you in theirs, a second or two after you speak. Every call starts untranslated; switch in the meeting window.")
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
-                Text("Headphones work best. On speakers, Mimeet cancels the echo. The voice uses your ElevenLabs key, the translation your Anthropic key.")
-                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        SettingsPage(title: "Translation") {
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsCard { SettingsRow("Hear how it sounds", "Say a sentence and hear it in another language, without a call.") { TryOutButton() } }
+                Text("To translate a call, choose a language in the meeting window: Listen as is what you hear, Speak as is what the others hear.")
+                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 14)
             }
-            Section("Speak as needs a virtual microphone") {
-                Text("For the other side to hear the translation, your call app takes its sound from a virtual microphone instead of your real one. Mimeet uses BlackHole 2ch, a free virtual audio device made by Existential Audio. Mimeet itself still hears your real microphone. Listen as works without it.")
-                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if let found {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Label { Text("Installed: \(found.name)") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-                        Text("In Zoom, Meet or Teams, choose it as the microphone when you use Speak as. Changing the microphone there changes nothing for other apps.").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                } else {
-                    Label { Text("Not installed on this Mac") } icon: { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }
-                    HStack {
-                        Button(installer.step == .downloading ? "Downloading…" : "Install BlackHole 2ch…") {
-                            installer.request(uid: device) { refresh(); note = "The virtual microphone is installed." }
-                        }.disabled(installer.step == .downloading || installer.step == .installing).cov("settings.voice_out.install")
-                        Button("Check Again") { refresh() }
-                    }.controlSize(.large)
-                    switch installer.step {
-                    case .idle: Text("Downloads it from its maker (existential.audio), checks it, and installs it. You type your Mac password once; no restart. Not during a call: the Mac's sound stops for a second.").font(.subheadline).foregroundStyle(.secondary)
-                    case .downloading: Text("Downloading and checking the installer…").font(.subheadline).foregroundStyle(.secondary)
-                    case .installing: Text("Installing: type your Mac password when macOS asks. This page turns green when the microphone appears.").font(.subheadline).foregroundStyle(.secondary)
-                    case .failed(let why):
-                        Text("Could not install it: \(why). You can install it from its own site, or in Terminal: \(VirtualMic.installCommand)").font(.subheadline).foregroundStyle(.red).textSelection(.enabled)
-                        SwiftUI.Link("Open the BlackHole site", destination: VirtualMic.homepage).font(.subheadline)
+            SettingsCard {
+                SettingsRow("Virtual microphone", found == nil ? "The others hear your translated voice through it. Free, installed once."
+                                                               : "The others hear your translated voice through it. Choose it as the microphone in Zoom, Meet or Teams.") {
+                    if !devices.isEmpty {
+                        HStack(spacing: 8) {
+                            if found != nil { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Installed") }
+                            Picker("Virtual microphone", selection: Binding(get: { device }, set: { set("device", $0) })) {
+                                if found == nil { Text("\(device) (not installed)").tag(device) }
+                                ForEach(devices) { d in Text(d.name).tag(d.uid) }
+                            }.labelsHidden().pickerStyle(.menu)
+                        }.frame(width: 230, alignment: .trailing)
                     }
                 }
-                Picker("Virtual microphone", selection: Binding(get: { device }, set: { set("device", $0) })) {
-                    if found == nil { Text(device).tag(device) }
-                    ForEach(devices) { d in Text(d.name + (d.virtual ? "" : " (not virtual)")).tag(d.uid) }
-                }
+                if found == nil && !devices.contains(where: { $0.uid == VirtualMic.defaultUID }) { installRow(device).settingsRow() }
             }
-            Section("Devices") {
-                Picker("Headphones", selection: deviceBinding("headphones_uid")) { deviceRows("headphones_uid", outputs) }.cov("settings.voice_out.headphones")
-                Picker("Microphone", selection: deviceBinding("mic_uid")) { deviceRows("mic_uid", inputs) }.cov("settings.voice_out.mic")
-                let source = val("call_source", "auto")
-                Picker("Call app", selection: Binding(get: { source }, set: { set("call_source", $0) })) {
-                    Text("Automatic").tag("auto")
-                    if source != "auto" && !apps.contains(where: { $0.id == source }) { Text("\(source) (not running)").tag(source) }
-                    ForEach(apps, id: \.id) { Text($0.name).tag($0.id) }
-                }.cov("settings.voice_out.call_source")
-                Text("System Default uses the device selected when the call starts, and keeps it for the whole call. Automatic finds the call app that holds the microphone and speakers; choose the app when more than one does.")
-                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Section("Voices") {
+            SettingsCard(title: "Voices") {
                 let mine = !val("voice_id", "").isEmpty
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(mine ? "Speak as: your own voice" : "Speak as: a stock voice")
-                        Text(mine ? "Translation speaks in your voice, in every language."
-                                  : "Record your voice once to be heard as yourself.")
-                            .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer()
-                    Button(mine ? "Record Again…" : "Record Your Voice…") { voiceSheet.open = true }.controlSize(.large).cov("settings.voice_out.record_open")
-                }
-                if mine { Button("Use a Stock Voice Instead") { set("voice_id", "") }.buttonStyle(.link).font(.subheadline) }
-                // no gender is assumed: the person picks a lower or a higher voice, or lets the pitch of the voice it replaces decide
-                Picker("Stock voice", selection: Binding(get: { val("stock_voice", "auto") }, set: { set("stock_voice", $0) })) {
-                    Text("Automatic: matches the pitch of the voice it replaces").tag("auto")
-                    Text("Lower voice").tag("lower")
-                    Text("Higher voice").tag("higher")
+                SettingsRow("Your voice", mine ? "The others hear the translation in your own voice."
+                                               : "Record it once, and the others hear the translation in your own voice. Needs an ElevenLabs plan with voice cloning.") {
+                    if mine { Button("Use a Stock Voice Instead") { set("voice_id", "") } }
+                    Button(mine ? "Record Again…" : "Record Your Voice…") { voiceSheet.open = true }.cov("settings.voice_out.record_open")
+                }.controlSize(.large)
+                SettingsRow("Stock voice", (mine ? "A ready-made voice that reads the other side to you." : "A ready-made voice that reads the translation.") + " Automatic picks a lower or a higher one, like the speaker's.") {
+                    // no gender is assumed: the person picks a lower or a higher voice, or lets the pitch of the voice it replaces decide
+                    Picker("Stock voice", selection: Binding(get: { val("stock_voice", "auto") }, set: { set("stock_voice", $0) })) {
+                        Text("Automatic").tag("auto")
+                        Text("Lower voice").tag("lower")
+                        Text("Higher voice").tag("higher")
+                    }.settingsMenu()
                 }.cov("settings.voice_out.stock_voice")
-                Text(mine ? "Listen as always speaks in this stock voice." : "Listen as, and Speak as until you record your voice, speak in this stock voice.")
-                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                // no prices or plan names here: they change at the services, not with Mimeet; the guide carries dated figures
-                Text("Your own voice needs an ElevenLabs plan that includes voice cloning; ElevenLabs keeps the voice in your account. The voice is billed by ElevenLabs, the translation by Anthropic.")
-                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 14) {
-                    SwiftUI.Link("ElevenLabs Prices", destination: URL(string: "https://elevenlabs.io/pricing")!)
-                    SwiftUI.Link("Anthropic Prices", destination: URL(string: "https://www.anthropic.com/pricing")!)
-                }.font(.subheadline)
             }
             .sheet(isPresented: $voiceSheet.open) {
-                RecordVoiceSheet { id in set("voice_id", id) }
+                RecordVoiceSheet { id in set("voice_id", id) }.looked()
             }
-            if !note.isEmpty { Section { Label(note, systemImage: "checkmark.circle").font(.subheadline).foregroundStyle(.secondary) } }
-        }.formStyle(.grouped).onAppear { refresh(); cfg = Config.section("voice_out") }
+            SettingsCard {
+                SettingsSwitch("Tell the others about the recording",
+                               "Before your translated voice, they hear in their language: \u{201c}This call is recorded and translated by \(val("voice_id", "").isEmpty ? "an AI voice" : "an AI copy of my voice"). Is that okay?\u{201d} If you only record, Mimeet shows you a sentence to say.",
+                               isOn: Binding(get: { val("notice", true) }, set: { set("notice", $0) })).cov("settings.voice_out.notice")
+            }
+            SettingsCard(title: "Devices") {
+                let source = val("call_source", "auto")
+                SettingsRow("Headphones", "Where you hear the translation. Speakers work too, headphones work better.") {
+                    Picker("Headphones", selection: deviceBinding("headphones_uid")) { deviceRows("headphones_uid", outputs) }.settingsMenu()
+                }.cov("settings.voice_out.headphones")
+                SettingsRow("Microphone", "The one you speak into.") {
+                    Picker("Microphone", selection: deviceBinding("mic_uid")) { deviceRows("mic_uid", inputs) }.settingsMenu()
+                }.cov("settings.voice_out.mic")
+                SettingsRow("Call app", "Automatic finds it. Choose one if two call apps are open.") {
+                    Picker("Call app", selection: Binding(get: { source }, set: { set("call_source", $0) })) {
+                        Text("Automatic").tag("auto")
+                        if source != "auto" && !apps.contains(where: { $0.id == source }) { Text("\(source) (not running)").tag(source) }
+                        ForEach(apps, id: \.id) { Text($0.name).tag($0.id) }
+                    }.settingsMenu()
+                }.cov("settings.voice_out.call_source")
+            }
+            if !note.isEmpty { Label(note, systemImage: "checkmark.circle").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 14) }
+        }.onAppear { refresh(); cfg = Config.section("voice_out") }
             .onChange(of: installer.step) { refresh() }   // an install started after a call shows here too
     }
 }

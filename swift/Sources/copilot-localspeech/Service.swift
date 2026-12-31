@@ -39,10 +39,26 @@ final class LocalSpeech {
     var transcribeQueued = 0
     var transcribeQueuedSamples = 0
     var embedQueue = 0
+    /// The engine tells at most eight voices apart in a call.
+    static let keptVoicesMax = 8
+    /// The live call's voice prints, held for an engine that is started again in the middle of it. In memory only, for that call only.
+    private var keptVoices: (callId: String, voices: [[String: Any]])?
     var counters: [String: Int] = ["transcribe_ok": 0, "transcribe_err": 0, "embed_ok": 0, "embed_err": 0]
 
     /// Events for the engine, the bar and the CLI; the voice worker gets only its own channel's messages.
-    func emit(_ type: String, _ f: [String: Any]) { server.broadcast(type, f, roles: ["engine", "bar", "cli"]) }
+    func emit(_ type: String, _ f: [String: Any]) {
+        if type == "vad", let channel = f["channel"] as? String {
+            talkingLock.lock()
+            talking[channel] = f["kind"] as? String == "start" ? ["epoch": f["epoch"] ?? 0, "sample": f["sample"] ?? 0] : nil
+            talkingLock.unlock()
+        }
+        server.broadcast(type, f, roles: ["engine", "bar", "cli"])
+    }
+    /// Who is speaking now, and since which sample. Every heartbeat says it: an engine that connects, or a call that starts, while
+    /// somebody speaks without a pause would otherwise not know it until they stop.
+    private var talking: [String: [String: Any]] = [:]
+    private let talkingLock = NSLock()
+    private func talkingNow() -> [String: [String: Any]] { talkingLock.lock(); defer { talkingLock.unlock() }; return talking }
 
     var modelsState = "loading"
     var modelsLoadS: Double = 0
@@ -61,7 +77,7 @@ final class LocalSpeech {
         server.helloFields = { [unowned self] in
             ["role": "localspeech", "epoch": 0, "model": LocalModel.name, "languages": self.announcedLanguages(), "issues": self.configIssues]
         }
-        server.heartbeatFields = { [unowned self] in ["models": self.models.loadedNames, "models_state": self.modelsState] }
+        server.heartbeatFields = { [unowned self] in ["models": self.models.loadedNames, "models_state": self.modelsState, "talking": self.talkingNow()] }
         server.onMessage = { [unowned self] c, m in self.ctl.async { self.handle(c, m) } }
         server.onHello = { [weak self] connection in
             guard connection.role == "voice_worker" else { return }
@@ -93,13 +109,21 @@ final class LocalSpeech {
         Log.shared.event("localspeech_started", ["models_state": modelsState, "mc": Paths.mc])
         let t0 = Date()
         DispatchQueue.global(qos: .userInitiated).async { [self] in
+            if let folder = CompiledModelCache.folder {
+                let removed = CompiledModelCache.removeUnfinished(in: folder)
+                if removed > 0 { Log.shared.event("unfinished_models_removed", ["count": removed]) }
+            }
             models.loadAll(emit: { [weak self] t, fl in self?.emit(t, fl) })
             for (ch, f) in followers {
                 let speech = models.processors(for: ch, emit: { [weak self] t, fl in self?.emit(t, fl) })
                 let silero = (speech.first as? ChannelSpeech)?.hasVAD ?? false
                 let raw = (silero ? [] : [self.vads[ch]!]) + speech
-                let processed = [ChannelSpeech(channel: ch, models: models, emit: { [weak self] type, fields in
-                    self?.ctl.async { self?.publishToVoiceWorkers(type, fields, channel: ch) }
+                let processed = [ChannelSpeech(channel: ch, models: models, tellsSounds: true, emit: { [weak self] type, fields in
+                    self?.ctl.async {
+                        self?.publishToVoiceWorkers(type, fields, channel: ch)
+                        // the engine hears when somebody speaks as before: the recording's end, the voice rows and the warnings go by it
+                        if type == "vad" { self?.emit(type, fields) }
+                    }
                 })] as [ChannelProcessor]
                 ctl.async { [self] in rawProcessors[ch] = raw; voiceProcessors[ch] = processed; bindVoice(voiceBound) }
             }
@@ -156,19 +180,20 @@ final class LocalSpeech {
             guard inputRate > 0, inputRate.isFinite else { fail("bad_sample_rate"); return }
             let s0 = UInt64((Double(requested0) * 16000 / inputRate).rounded(.down))
             let s1 = UInt64((Double(requested1 + 1) * 16000 / inputRate).rounded(.up)) - 1
-            // 2 s of context either side; words outside the span are dropped by the model layer.
-            let c0 = s0 > 32_000 ? s0 - 32_000 : 0
-            let selected = a["view"] as? String == "processed" ? voiceFollowers[ch] : followers[ch]
-            guard let audio = selected?.copy(epoch: ep, first: c0, last: s1 + 32_000) ?? selected?.copy(epoch: ep, first: c0, last: s1) else { fail("span_evicted"); return }
-            guard transcribeQueued < queueBound, transcribeQueuedSamples + audio.count <= 10_000_000 else { fail("busy"); return }
-            transcribeQueued += 1; transcribeQueuedSamples += audio.count; ack(true)
-            work.async { [self] in
-                let r = models.transcribe(audio, firstSample: c0, keep: s0...s1)
-                ctl.async { [self] in
-                    transcribeQueued -= 1; transcribeQueuedSamples -= audio.count
-                    switch r {
-                    case .success(let (words, rtf)): counters["transcribe_ok"]! += 1; c.send("transcribe_result", ["id": id, "words": words, "rtf": rtf, "sample_rate": 16000], src: "localspeech")
-                    case .failure(let e): counters["transcribe_err"]! += 1; c.send("err", ["id": id, "err": "\(e)"], src: "localspeech")
+            // words outside the span are dropped by the model layer
+            guard let selected = a["view"] as? String == "processed" ? voiceFollowers[ch] : followers[ch] else { fail("span_evicted"); return }
+            selected.heldWhenWritten(epoch: ep, first: s0, last: s1, context: LocalModel.spanContextSamples, on: ctl) { [self] held in
+                guard case .samples(let audio, let first) = held else { fail("span_evicted"); return }
+                guard transcribeQueued < queueBound, transcribeQueuedSamples + audio.count <= 10_000_000 else { fail("busy"); return }
+                transcribeQueued += 1; transcribeQueuedSamples += audio.count; ack(true)
+                work.async { [self] in
+                    let r = models.transcribe(audio, firstSample: first, keep: s0...s1)
+                    ctl.async { [self] in
+                        transcribeQueued -= 1; transcribeQueuedSamples -= audio.count
+                        switch r {
+                        case .success(let (words, rtf)): counters["transcribe_ok"]! += 1; c.send("transcribe_result", ["id": id, "words": words, "rtf": rtf, "sample_rate": 16000], src: "localspeech")
+                        case .failure(let e): counters["transcribe_err"]! += 1; c.send("err", ["id": id, "err": "\(e)"], src: "localspeech")
+                        }
                     }
                 }
             }
@@ -197,6 +222,13 @@ final class LocalSpeech {
                     }
                 }
             }
+        case "keep_voices":
+            guard let call = a["call_id"] as? String, let voices = a["voices"] as? [[String: Any]], voices.count <= Self.keptVoicesMax else { fail("bad_args"); return }
+            if !voices.isEmpty { keptVoices = (call, voices) } else if keptVoices?.callId == call { keptVoices = nil }
+            ack(true)
+        case "kept_voices":
+            let kept = keptVoices.flatMap { $0.callId == a["call_id"] as? String ? $0.voices : nil }
+            ack(true, nil, ["voices": kept ?? []])
         default:
             ack(false, "unknown_command")
         }
@@ -257,12 +289,7 @@ final class LocalSpeech {
         }
         guard let given, let follower = voiceFollower(kind) else { refuse(request.id, LocalRefusal.badView.rawValue); return }
         let s0 = UInt64(request.range.first), s1 = UInt64(request.range.endExclusive - 1)
-        let context = LocalModel.spanContextSamples
-        let c0 = s0 > context ? s0 - context : 0
-        let audio: [Int16], first: UInt64
-        if let withContext = follower.copy(epoch: given.ringEpoch, first: c0, last: s1 + context) { audio = withContext; first = c0 }
-        else if let leading = follower.copy(epoch: given.ringEpoch, first: c0, last: s1) { audio = leading; first = c0 }
-        else if let bare = follower.copy(epoch: given.ringEpoch, first: s0, last: s1) { audio = bare; first = s0 }
+        guard case .samples(let audio, let first) = follower.held(epoch: given.ringEpoch, first: s0, last: s1, context: LocalModel.spanContextSamples)
         else { refuse(request.id, LocalRefusal.spanEvicted.rawValue); return }
         guard transcribeQueued < queueBound, transcribeQueuedSamples + audio.count <= 10_000_000 else { refuse(request.id, LocalRefusal.busy.rawValue); return }
         transcribeQueued += 1; transcribeQueuedSamples += audio.count

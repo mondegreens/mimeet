@@ -87,6 +87,10 @@ describe('a phrase crosses every process boundary of the voice path', () => {
   it('turns microphone audio in the ring into German speech capture plays intact, and the engine learns it was said', async () => {
     const p = await startPath();
     await translateSpeak(p);
+    // the notice to the other side needs nothing from the person: it is said, and played whole, before they speak
+    const notice = await waitForValue(() => p.main.ofType('voice_event').map((m) => m.event as Record<string, unknown>).find((e) => e.type === 'notice'), 10_000, 'the notice at the engine');
+    await waitFor(() => p.capture.ofType('parent_end').length === 1, 10_000, 'the end of the notice');
+    assert.equal(p.dialogue.mock.textsSent().join('').trim(), `${notice.text} (translated)`);
     p.ring.appendRamp(RATE);
     const session = await waitForValue(() => p.scribe.sessions[0], 10_000, 'the recognizer session for the microphone');
     p.ring.appendRamp(RATE / 2);
@@ -97,15 +101,15 @@ describe('a phrase crosses every process boundary of the voice path', () => {
 
     await waitFor(() => p.anthropic.translationCalls().some((call) => call.source === SOURCE_TEXT), 10_000, 'the translation request');
     await waitFor(() => p.dialogue.mock.textsSent().join('').includes(TARGET_TEXT), 10_000, 'the translated text at the synthesis service');
-    const timing = await waitForValue(() => p.main.ofType('voice_event').map((m) => m.event as Record<string, unknown>).find((e) => e.type === 'unit_timing'),
+    const timing = await waitForValue(() => p.main.ofType('voice_event').map((m) => m.event as Record<string, unknown>).find((e) => e.type === 'unit_timing' && e.admission_id !== notice.admission_id),
       10_000, 'the said phrase\'s timing at the engine');
     for (const step of ['admitted_ns', 'translated_ns', 'first_pcm_ns', 'first_render_ns', 'last_render_ns']) assert.equal(typeof timing[step], 'string', `${step} missing`);
 
     const ends = p.capture.ofType('parent_end');
-    assert.equal(ends.length, 1);
-    assert.equal(ends[0]!.generation, 'complete');
-    const parentId = (JSON.parse(String(ends[0]!.parent_key)) as unknown[])[2] as string;
-    const frames = Number(ends[0]!.final_frame_count);
+    assert.equal(ends.length, 2);
+    assert.deepEqual(ends.map((e) => e.generation), ['complete', 'complete']);
+    const parentId = (JSON.parse(String(ends[1]!.parent_key)) as unknown[])[2] as string;
+    const frames = Number(ends[1]!.final_frame_count);
     assert.ok(frames > 0, 'no audio was synthesized');
     assert.equal(p.fake.framesWritten(parentId), frames, 'capture was not handed every frame the worker generated');
     assert.equal(matchesPattern(p.fake.pcmOf(parentId), 0, 2), true, 'the audio capture read differs from what the service sent');

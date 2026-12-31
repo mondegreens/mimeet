@@ -39,6 +39,15 @@ describe('scribe session is opened with exactly the planned profile', () => {
     for (const name of FORBIDDEN) assert.equal(url.searchParams.has(name), false, name);
   });
 
+  // catches: only the first language is named, or a language is named for a side nobody knows
+  it('names every language it was told to expect, and none otherwise', () => {
+    const url = scribeUrlOf({ url: 'wss://example.test/x', rate: 48000, languages: ['en', 'ru', 'hi'] });
+    assert.equal(url.searchParams.get('language_code'), 'en');
+    assert.deepEqual(url.searchParams.getAll('secondary_languages'), ['ru', 'hi']);
+    assert.equal(url.searchParams.get('multilang_mode'), 'true');
+    assert.equal(scribeUrlOf({ url: 'wss://example.test/x', rate: 48000, languages: [] }).searchParams.has('language_code'), false);
+  });
+
   // catches: hardcode 16000
   it('names the actual view rate and never a fixed one', () => {
     assert.equal(scribeUrlOf({ url: 'wss://example.test/x', rate: 16000 }).searchParams.get('audio_format'), 'pcm_16000');
@@ -92,6 +101,29 @@ describe('scribe partial and committed text', () => {
     session.commit('ok then');
     await rig.tape.waitForCount('committed', 1, 3000);
     assert.deepEqual(committedTexts(rig.tape), ['ok then']);
+  });
+
+  // catches: the message is read as it came
+  it('writes the stops of an English line as English does, in the text and in its words', async () => {
+    const { rig, session } = await open();
+    session.partial('OK，this');
+    const index = session.commit('OK，this is it。Really？ At 10：30');
+    await rig.tape.waitForCount('committed', 1, 3000);
+    session.timestamps(index, 'OK，this is it。Really？ At 10：30', [{ text: 'OK，this', start: 0, end: 0.4 }, { text: 'is', start: 0.5, end: 0.6 },
+      { text: 'it。Really？', start: 0.6, end: 0.9 }, { text: 'At', start: 1, end: 1.1 }, { text: '10：30', start: 1.1, end: 1.5 }]);
+    await rig.tape.waitForCount('metadata', 1, 3000);
+    assert.equal(field(rig.tape.named('partial')[0], 'text'), 'OK, this');
+    assert.deepEqual(committedTexts(rig.tape), ['OK, this is it. Really? At 10:30']);
+    const words = field(rig.tape.named('metadata')[0], 'words') as { text: string }[];
+    assert.deepEqual(words.map((w) => w.text), ['OK, this', 'is', 'it. Really?', 'At', '10:30']);
+  });
+
+  // catches: wide stops are changed in every line
+  it('leaves the stops of Chinese and Japanese alone, and of a line that mixes them with another script', async () => {
+    const { rig, session } = await open();
+    for (const text of ['好，谢谢。', 'はい、そうです。', 'Wow！哈，you']) session.commit(text);
+    await rig.tape.waitForCount('committed', 3, 3000);
+    assert.deepEqual(committedTexts(rig.tape), ['好，谢谢。', 'はい、そうです。', 'Wow！哈，you']);
   });
 
   // catches: admit from the diarization event

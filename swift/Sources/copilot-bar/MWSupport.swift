@@ -81,7 +81,7 @@ enum Config {
     /// it records, transcribes and writes the notes after the call. The engine reads the same key at each call start.
     static var liveHelp: Bool { false }
     static var globalShortcuts: Bool { section("shortcuts")["global"] as? Bool ?? false }
-    /// The person's names as config.json keeps them (engine/src/owner.ts); none until Settings › General sets them.
+    /// The person's names as config.json keeps them (engine/src/owner.ts); none until Settings › Meetings sets them.
     static var names: [String] { section("owner")["names"] as? [String] ?? [] }
     static func set(_ sec: String, _ key: String, _ value: Any) throws {
         var c = load(); var s = c[sec] as? [String: Any] ?? [:]; s[key] = value; c[sec] = s
@@ -142,74 +142,105 @@ enum CLI {
         }
         let text = String(data: data, encoding: .utf8) ?? ""
         let last = text.split(separator: "\n").last.map(String.init) ?? ""
-        let json = JSONLine.decode(Substring(last)) ?? ["error": text.isEmpty ? "no answer from copilot \(args.first ?? "")" : String(text.prefix(300))]
+        let json = JSONLine.decode(Substring(last)) ?? ["error": text.isEmpty ? "Mimeet did not answer. Try again." : String(text.prefix(300))]
         errLock.lock(); let tail = String(data: errData.suffix(600), encoding: .utf8) ?? ""; errLock.unlock()
         Log.shared.event("window_cli", ["cmd": args.prefix(2).joined(separator: " "), "code": Int(p.terminationStatus), "ms": Int(Date().timeIntervalSince(t0) * 1000)])
         return CLIResult(code: p.terminationStatus, json: json, stderrTail: tail)
     }
 }
 
-// ---- spend (spend.sqlite: the engine's ledger; SpendLedger.monthToDate / callTotal) ----
+// ---- spend (spend.sqlite: the engine's ledger; SpendLedger.monthToDate / callTotal / breakdown) ----
 enum Spend {
-    private static func sum(_ meetings: String, _ sql: String, bind: (OpaquePointer?) -> Void) -> Double? {
+    /// Every table of the ledger that holds charges, as the engine sums them. A ledger written before translation had its own
+    /// tables lacks the last two.
+    private static let charged = ["usage", "speech", "voice_units", "voice_usage"]
+    /// The charges of the voice tables that voice translation adds; the others are for hearing speech, which every call needs.
+    private static let translationParts = ["translation": "Translating", "serialization": "Translating", "synthesis": "Speaking"]
+
+    private static func open(_ meetings: String) -> OpaquePointer? {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(meetings + "/spend.sqlite", &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { sqlite3_close(db); return nil }
-        defer { sqlite3_close(db) }
+        // Once the engine has closed the ledger, only a connection that may write beside it can open it; this one changes nothing in it
+        // and makes no ledger where there is none.
+        guard sqlite3_open_v2(meetings + "/spend.sqlite", &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+              sqlite3_exec(db, "PRAGMA query_only=1", nil, nil, nil) == SQLITE_OK else { sqlite3_close(db); return nil }
         sqlite3_busy_timeout(db, 500)
+        return db
+    }
+    private static func text(_ value: String) -> (OpaquePointer?) -> Void {
+        { sqlite3_bind_text($0, 1, value, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+    }
+    private static func rows(_ db: OpaquePointer?, _ sql: String, bind: (OpaquePointer?) -> Void = { _ in }) -> [[String: Any]]? {
         var st: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { sqlite3_finalize(st); return nil }
         defer { sqlite3_finalize(st) }
         bind(st)
-        return sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_double(st, 0) : nil
+        var result: [[String: Any]] = []
+        while true {
+            let step = sqlite3_step(st)
+            if step == SQLITE_DONE { return result }
+            guard step == SQLITE_ROW else { return nil }
+            var row: [String: Any] = [:]
+            for i in 0..<sqlite3_column_count(st) {
+                let key = String(cString: sqlite3_column_name(st, i))
+                switch sqlite3_column_type(st, i) {
+                case SQLITE_INTEGER: row[key] = Int(sqlite3_column_int64(st, i))
+                case SQLITE_FLOAT: row[key] = sqlite3_column_double(st, i)
+                case SQLITE_TEXT: row[key] = String(cString: sqlite3_column_text(st, i))
+                default: row[key] = NSNull()
+                }
+            }
+            result.append(row)
+        }
     }
-    /// Model calls and speech since the first of this month (UTC), as the engine counts it.
+    private static func tables(_ db: OpaquePointer?) -> [String]? {
+        guard let there = rows(db, "SELECT name FROM sqlite_master WHERE type='table'")?.compactMap({ $0["name"] as? String }) else { return nil }
+        return charged.filter(there.contains)
+    }
+    private static func sum(_ meetings: String, where condition: String, bind: (OpaquePointer?) -> Void) -> Double? {
+        guard let db = open(meetings) else { return nil }
+        defer { sqlite3_close(db) }
+        guard let tables = tables(db), !tables.isEmpty else { return nil }
+        let each = tables.map { "SELECT usd FROM \($0) WHERE \(condition)" }.joined(separator: " UNION ALL ")
+        return number(rows(db, "SELECT COALESCE(SUM(usd),0) usd FROM (\(each))", bind: bind)?.first?["usd"])
+    }
+    private static func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
+    /// Everything paid since the first of this month (UTC), as the engine counts it.
     static func monthToDate(_ meetings: String, now: Date = Date()) -> Double? {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
         let start = Int64(cal.date(from: cal.dateComponents([.year, .month], from: now))!.timeIntervalSince1970 * 1000)
-        return sum(meetings, "SELECT (SELECT COALESCE(SUM(usd),0) FROM usage WHERE ts >= ?1) + (SELECT COALESCE(SUM(usd),0) FROM speech WHERE ts >= ?1)") { sqlite3_bind_int64($0, 1, start) }
+        return sum(meetings, where: "ts >= ?1") { sqlite3_bind_int64($0, 1, start) }
     }
-    static func callTotal(_ meetings: String, callId: String) -> Double? {
-        sum(meetings, "SELECT (SELECT COALESCE(SUM(usd),0) FROM usage WHERE call_id = ?1) + (SELECT COALESCE(SUM(usd),0) FROM speech WHERE call_id = ?1)") {
-            sqlite3_bind_text($0, 1, callId, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-        }
-    }
+    static func callTotal(_ meetings: String, callId: String) -> Double? { sum(meetings, where: "call_id = ?1", bind: text(callId)) }
     /// A completed call can accrue note-generation charges after its saved snapshot. Read all sections in one snapshot.
     static func callBreakdown(_ meetings: String, callId: String) -> [String: Any]? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(meetings + "/spend.sqlite", &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { sqlite3_close(db); return nil }
+        guard let db = open(meetings) else { return nil }
         defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 500)
         guard sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK else { return nil }
         defer { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
-        func rows(_ sql: String) -> [[String: Any]]? {
-            var st: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { sqlite3_finalize(st); return nil }
-            defer { sqlite3_finalize(st) }
-            sqlite3_bind_text(st, 1, callId, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-            var result: [[String: Any]] = []
-            while true {
-                let step = sqlite3_step(st)
-                if step == SQLITE_DONE { return result }
-                guard step == SQLITE_ROW else { return nil }
-                var row: [String: Any] = [:]
-                for i in 0..<sqlite3_column_count(st) {
-                    let key = String(cString: sqlite3_column_name(st, i))
-                    switch sqlite3_column_type(st, i) {
-                    case SQLITE_INTEGER: row[key] = Int(sqlite3_column_int64(st, i))
-                    case SQLITE_FLOAT: row[key] = sqlite3_column_double(st, i)
-                    case SQLITE_TEXT: row[key] = String(cString: sqlite3_column_text(st, i))
-                    default: row[key] = NSNull()
-                    }
-                }
-                result.append(row)
-            }
+        guard let tables = tables(db) else { return nil }
+        let voiceTables = tables.filter { $0.hasPrefix("voice_") }.map { "SELECT provider, model, kind, exact, usd FROM \($0) WHERE call_id=?1" }.joined(separator: " UNION ALL ")
+        let bind = text(callId)
+        guard let models = rows(db, "SELECT model_served model, COALESCE(SUM(usd),0) usd, COUNT(*) requests, SUM(input) input, SUM(output) output, SUM(cache_read) cache_read, SUM(cache_write_5m + cache_write_1h) cache_write FROM usage WHERE call_id=?1 GROUP BY model_served ORDER BY usd DESC", bind: bind),
+              let speech = rows(db, "SELECT vendor, COALESCE(SUM(usd),0) usd, SUM(connected_s) seconds FROM speech WHERE call_id=?1 GROUP BY vendor ORDER BY usd DESC", bind: bind),
+              let voice = voiceTables.isEmpty ? [] : rows(db, "SELECT provider, model, kind, COALESCE(SUM(usd),0) usd, SUM(CASE WHEN exact=0 THEN usd ELSE 0 END) estimated, SUM(usd IS NULL) unpriced FROM (\(voiceTables)) GROUP BY provider, model, kind ORDER BY usd DESC", bind: bind),
+              let flags = rows(db, "SELECT COALESCE(SUM(CASE WHEN exact=0 THEN usd ELSE 0 END),0) estimated_usd, COALESCE(SUM(web_search),0) web_searches, (SELECT COUNT(*) FROM lost WHERE call_id=?1) lost, (SELECT COUNT(*) FROM usage WHERE call_id=?1 AND usd IS NULL) + (SELECT COUNT(*) FROM speech WHERE call_id=?1 AND usd IS NULL) unpriced FROM usage WHERE call_id=?1", bind: bind)?.first else { return nil }
+        func total(_ rows: [[String: Any]], _ key: String = "usd") -> Double { rows.reduce(0) { $0 + (number($1[key]) ?? 0) } }
+        let ai = total(models), stt = total(speech) + total(voice)
+        return flags.merging(["total_usd": ai + stt, "ai_usd": ai, "speech_usd": stt, "models": models, "speech": speech, "voice": voice,
+                              "estimated_usd": (number(flags["estimated_usd"]) ?? 0) + total(voice, "estimated"),
+                              "unpriced": Int((number(flags["unpriced"]) ?? 0) + total(voice, "unpriced"))]) { _, new in new }
+    }
+    /// One line of a breakdown's voice rows (the engine's or the window's): what was paid to a service, and for what.
+    struct Part: Equatable { let name: String; let service: String; let usd: Double }
+    static func translation(_ breakdown: [String: Any]?) -> [Part] { parts(breakdown) { translationParts[$0] }.sorted { ($1.name, $1.usd) < ($0.name, $0.usd) } }
+    static func hearing(_ breakdown: [String: Any]?) -> [Part] { parts(breakdown) { translationParts[$0] == nil ? "Hearing" : nil }.sorted { $0.usd > $1.usd } }
+    private static func parts(_ breakdown: [String: Any]?, name: (String) -> String?) -> [Part] {
+        var usd: [String: [String: Double]] = [:]
+        for row in breakdown?["voice"] as? [[String: Any]] ?? [] {
+            guard let part = name(row["kind"] as? String ?? "") else { continue }
+            usd[part, default: [:]][row["provider"] as? String ?? "?", default: 0] += number(row["usd"]) ?? 0
         }
-        guard let models = rows("SELECT model_served model, COALESCE(SUM(usd),0) usd, COUNT(*) requests, SUM(input) input, SUM(output) output, SUM(cache_read) cache_read, SUM(cache_write_5m + cache_write_1h) cache_write FROM usage WHERE call_id=?1 GROUP BY model_served ORDER BY usd DESC"),
-              let speech = rows("SELECT vendor, COALESCE(SUM(usd),0) usd, SUM(connected_s) seconds FROM speech WHERE call_id=?1 GROUP BY vendor ORDER BY usd DESC"),
-              let flags = rows("SELECT COALESCE(SUM(CASE WHEN exact=0 THEN usd ELSE 0 END),0) estimated_usd, COALESCE(SUM(web_search),0) web_searches, (SELECT COUNT(*) FROM lost WHERE call_id=?1) lost, (SELECT COUNT(*) FROM usage WHERE call_id=?1 AND usd IS NULL) + (SELECT COUNT(*) FROM speech WHERE call_id=?1 AND usd IS NULL) unpriced FROM usage WHERE call_id=?1")?.first else { return nil }
-        let ai = models.reduce(0.0) { $0 + (($1["usd"] as? NSNumber)?.doubleValue ?? 0) }
-        let stt = speech.reduce(0.0) { $0 + (($1["usd"] as? NSNumber)?.doubleValue ?? 0) }
-        return flags.merging(["total_usd": ai + stt, "ai_usd": ai, "speech_usd": stt, "models": models, "speech": speech]) { _, new in new }
+        return usd.flatMap { part, services in services.map { Part(name: part, service: $0.key, usd: $0.value) } }
     }
 }
 

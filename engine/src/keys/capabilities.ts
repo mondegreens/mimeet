@@ -7,7 +7,7 @@ export type Service = 'anthropic' | 'elevenlabs' | 'deepgram' | 'soniox' | 'poke
 /** As Settings › Keys names them. */
 export const SERVICE_NAME: Record<Service, string> = { anthropic: 'Anthropic', elevenlabs: 'ElevenLabs', deepgram: 'Deepgram', soniox: 'Soniox', pokee: 'Pokee' };
 
-export type Feature = 'speech_them' | 'speech_you' | 'ask' | 'catch_up' | 'notes' | 'summaries' | 'library_answer' | 'prep_reading' | 'voice';
+export type Feature = 'speech_them' | 'speech_you' | 'room_voices' | 'ask' | 'catch_up' | 'notes' | 'summaries' | 'library_answer' | 'prep_reading' | 'voice';
 type Rule = {
   label: string;
   /** the same in a list ("Ask, Catch me up and voice translation are off") */
@@ -21,6 +21,8 @@ export const FEATURES: Record<Feature, Rule> = {
   speech_them: { label: "Their side's transcript", short: "their side's transcript", needs: [['elevenlabs'], ['soniox']], without: 'made on this Mac, slower and less exact' },
   // your side: ElevenLabs, as for the other side; Deepgram only when the settings name it for the microphone
   speech_you: { label: 'Your side\'s transcript', short: 'your side\'s transcript', needs: [['elevenlabs'], ['soniox']], without: 'made on this Mac, slower and less exact' },
+  // the recognizer on this Mac writes words, not who said them
+  room_voices: { label: 'Telling apart people in one room', short: 'telling apart people in one room', needs: [['elevenlabs'], ['soniox']], without: 'everyone at your microphone is written as you' },
   ask: { label: 'Ask in a call', short: 'written answers in a call', needs: [['anthropic'], ['pokee']], without: 'what was found is shown without a written answer' },
   catch_up: { label: 'Catch me up', short: 'Catch me up', needs: [['anthropic']], without: 'off' },
   notes: { label: 'Notes after a call', short: 'notes after calls', needs: [['anthropic']], without: 'kept waiting and written once the key is added' },
@@ -76,7 +78,7 @@ export function summaryLines(caps: Capability[]): string[] {
     out.push(`${which} of the transcript ${speech.length === 2 ? 'are' : 'is'} made on this Mac, slower and less exact: add ${need} in Settings › Keys.`);
   }
   for (const [k, cs] of groups) {
-    const rest = cs.filter((c) => c.feature !== 'speech_them' && c.feature !== 'speech_you'); if (!rest.length) continue;
+    const rest = cs.filter((c) => c.feature !== 'speech_them' && c.feature !== 'speech_you' && c.feature !== 'room_voices'); if (!rest.length) continue;
     const off = rest.filter((c) => c.feature !== 'notes').map((c) => FEATURES[c.feature].short), notes = rest.some((c) => c.feature === 'notes');
     const svc = k.split('+') as Service[], one = svc.length === 1;
     const parts = [off.length ? `${cap(list(off))} ${off.length === 1 ? 'is' : 'are'} off` : '', notes ? `notes after calls wait for ${one ? 'it' : 'them'}` : ''].filter(Boolean);
@@ -108,6 +110,9 @@ export function voiceStages(have: Present): { stage: VoiceStage; label: string; 
 const SAVE_FAILED = 'Translation could not save its progress and stopped this direction. Your call audio continues.';
 const NOT_STORED = 'Translated speech could not be stored for playback, so that phrase is kept unsaid.';
 const LAST_WORDS = 'The last words of the call may be missing from the transcript: recognition did not finish in time.';
+const NO_VOICE_CREDIT = 'Your ElevenLabs account has no credit left, so the phrase is kept unsaid. Add credit there; Mimeet tries again with the next phrase.';
+const PAYMENT_ASKED = 'ElevenLabs asks for a payment before it speaks, so the phrase is kept unsaid. Check there that your plan allows voices from its library, and that credit is left.';
+const NOT_IN_PLAN = 'Your ElevenLabs plan does not allow this voice, so the phrase is kept unsaid. Choose another voice in Settings › Translation, or check your ElevenLabs plan.';
 export const VOICE_REASON_WORDS: Readonly<Record<string, string>> = {
   protocol_version: 'Parts of Mimeet are out of step after an update. Restart Mimeet.',
   stale_identity: 'Not applied: translation restarted in the meantime. Choose again.',
@@ -134,6 +139,10 @@ export const VOICE_REASON_WORDS: Readonly<Record<string, string>> = {
   source_view_mismatch: 'The audio format changed unexpectedly, so this direction paused.',
   recognizer_down: 'Speech recognition is unavailable. Mimeet keeps trying.',
   'recognizer_refused:quota_exceeded': 'Your speech service account has no credit left, so translation cannot go on. Add credit there; Mimeet tries again by itself.',
+  'synthesis_refused:voice_not_found': 'ElevenLabs no longer has this voice, so the phrase is kept unsaid. Choose another voice in Settings › Translation.',
+  'synthesis_refused:quota_exceeded': NO_VOICE_CREDIT, 'synthesis_refused:insufficient_credits': NO_VOICE_CREDIT,
+  'synthesis_refused:payment_required': PAYMENT_ASKED, 'synthesis_refused:paid_plan_required': PAYMENT_ASKED, 'synthesis_refused:http_402': PAYMENT_ASKED,
+  'synthesis_refused:subscription_required': NOT_IN_PLAN, 'synthesis_refused:voice_access_denied': NOT_IN_PLAN, 'synthesis_refused:feature_not_available': NOT_IN_PLAN,
   commit_safeguard_unavailable: 'A long stretch without a pause could not be closed early. It is translated when the speaker pauses.',
   drain_timeout: LAST_WORDS, call_end_drain_timeout: LAST_WORDS,
   reconnect_failed: 'Speech recognition could not reconnect. Mimeet keeps trying.',
@@ -171,6 +180,7 @@ export const VOICE_REASON_WORDS: Readonly<Record<string, string>> = {
   unmute_failed: 'The call app\u2019s sound could not be restored. Check its volume.',
   receipt_outbox_full: 'Playback reports piled up, so this direction paused.',
   effect_underrun: 'The voice speed effect ran short and skipped a moment.',
+  already_in_target: 'They already speak your language, so you hear them as they are.',
   prepare_superseded: 'Replaced by your newer choice.',
   prepare_timeout: 'The language switch took too long and was cancelled. Choose it again.',
   target_unsupported: 'No voice can speak this language yet.',
@@ -179,8 +189,8 @@ export const VOICE_REASON_WORDS: Readonly<Record<string, string>> = {
   replay_unavailable: 'That part is no longer kept, so it cannot be played again.',
   config_value_invalid: 'A setting has a value Mimeet cannot use. Your call audio continues; correct the setting, or remove it from Mimeet\u2019s settings file to use the default.',
 };
-/** Reasons that carry a detail after a colon: the words name the kind of failure, never the detail. One detail has words of its own above: an
- *  account with no credit left, where the key is right. */
+/** Reasons that carry a detail after a colon: the words name the kind of failure, never the detail. A few details have words of their
+ *  own above: no credit left, a voice that is gone or not in the plan, where the key is right. */
 export const VOICE_REASON_PREFIX_WORDS: Readonly<Record<string, string>> = {
   recognizer_refused: 'Speech recognition refused the audio. Check that service\u2019s key in Settings › Keys.',
   synthesis_refused: 'The voice service refused a phrase, so it is kept unsaid. Check your ElevenLabs key in Settings › Keys.',

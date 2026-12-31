@@ -8,11 +8,16 @@ import { LineClient, type Msg } from './ipc/client.ts';
 import { LineServer, type Peer } from './ipc/server.ts';
 import { AudioFeed } from './speech/feed.ts';
 import { LevelMeter } from './speech/levels.ts';
-import { VoiceRows } from './people/voices.ts';
+import { VoiceRows, type KeptVoice, type VoicePrint } from './people/voices.ts';
+import { micLinesOf, RoomVoices } from './people/room-voices.ts';
+import { applyPick, nameNotes, readRoom, writeRoom, type RoomPick } from './people/room.ts';
+import { langBase } from './speech/lang.ts';
 import { speechProblemText } from './speech/problems.ts';
 import { HeardScripts } from './voice/non-speech.ts';
 import { mainWritesLocalFinals, SpeechView } from './voice/source-view.ts';
+import { meetingTerms } from './voice/meeting-terms.ts';
 import { VoiceMarks } from './voice/marks.ts';
+import { NoticeLines, type NoticeRow } from './voice/notice.ts';
 import { VoiceSourceConsumer } from './voice/source-consumer.ts';
 type SpeechChannel = SpeechView;
 import { SegmentStore } from './stores/segments.ts';
@@ -23,7 +28,7 @@ import { CardBoard } from './tiers/cards.ts';
 import { AskEngine } from './tiers/ask.ts';
 import { CALL_SEARCH_MS, foundText, Library, matchLines, passageChars, startIndexer } from './recall/library.ts';
 import { personLocales } from './text/locale.ts';
-import { learnedNames, meetingText } from './recall/passages.ts';
+import { learnedNames, meetingText, namesByVoice, transcriptRows } from './recall/passages.ts';
 import { SpendLedger, pricesFile } from './models/spend.ts';
 import { KEY_ACCOUNTS, KeySnapshot } from './keys/provider.ts';
 import { CostGovernor, readCostPolicy } from './models/cost-governor.ts';
@@ -66,17 +71,28 @@ const RESUME_RECHECK_MS = process.env.COPILOT_TEST === '1' && process.env.MC_T_R
 const REJOIN_NOTES_DELAY_MS = process.env.COPILOT_TEST === '1' ? (process.env.MC_T_REJOIN_S ? (Number(process.env.MC_T_REJOIN_S) + 2) * 1000 : 0) : 65_000;
 // In the app bundle import.meta.filename is this file: the tokenizer build child imports it with MC_NO_MAIN set.
 export { UnigramTokenizer } from './models/embedder.ts';
-import { OWNER_NAMES, setOwner, ownerName } from './owner.ts';
+import { OWNER_NAMES, setOwner, ownerName, isOwner as isOwnerName } from './owner.ts';
 import { CLI_COMMANDS, runCli } from './prep/cli.ts';
 import { TranscriptContext, linesFromTranscript, summariesFromLog } from './tiers/context.ts';
 import { AfterQueue } from './after/after.ts';
 import { AgreementMeter } from './speech/agreement.ts';
-import { SpeakerLinker } from './people/relink.ts';
+import { SpeakerLinker, type VoiceVector } from './people/relink.ts';
 import { hearing, type HearingWarn } from './health/hearing.ts';
 import { carryOver, type CarryOver } from './prep/carryover.ts';
 import { call as call_ } from './models/anthropic.ts';
 import { withOrigin } from './models/origin.ts';
 import { capabilities, offText, summaryLines, type Feature, type Present } from './keys/capabilities.ts';
+/** the model this Mac's own transcription cannot do without, as local speech names it */
+const LOCAL_SPEECH_MODEL = 'tdt_v3';
+/** Half-second tries to get the voice prints back after an engine restart in a call. */
+const KEPT_VOICES_TRIES = 20;
+/** Local speech holds at most this many voice prints of a call. */
+const KEPT_VOICES = 8;
+/** The app name of a recording the person started by hand, with no call app behind it. */
+const MANUAL_APP = 'manual';
+const ROOM_ON_THIS_MAC = "Voices at your microphone can't be told apart right now. The words are still written.";
+/** How many of the newest lines wait for the speech service to say who spoke them. */
+const UNTIMED_LINES = 50;
 const argv = process.argv.slice(2);
 if (process.env.MC_NO_MAIN) { /* imported as a library (the tokenizer build child) */ } else if (argv[0] === 'attach') { runAttach(argv); }
 else if (Object.hasOwn(CLI_COMMANDS, argv[0] ?? '')) { void runCli(argv).then((code) => process.exit(code)); }
@@ -211,7 +227,7 @@ async function main(): Promise<void> {
   let listenFrom = Date.now();
   // the last message of each new kind, for a window that opens late (snapshot.live)
   const liveExtra: Record<string, unknown> = {}; const keepLive = (m: Record<string, unknown>) => { liveExtra[String(m.type)] = m; };
-  const CALL_LIVE = ['speaker_relinks', 'meeting_files'];   // per call
+  const CALL_LIVE = ['speaker_relinks', 'meeting_files', 'room'];   // per call
   let micSpeechAt = 0;   // when the person's current stretch of speech began (mic voice detector), for "has the person started to say it"
   let current: Record<string, unknown> | null = null; const forLater: unknown[] = []; let lastPeople: unknown[] = []; let lastPeopleTotal = 0, lastPeopleNextOffset: number | null = null; let lastGroup: unknown = null; let captureCounters: unknown = null;
 
@@ -228,6 +244,9 @@ async function main(): Promise<void> {
   /** a time of this process's clock as capture's clock (null until capture's clock was observed) */
   const inCaptureClock = (localNs: number): number | null => { const c = captureClock.now(BigInt(Math.round(localNs))); return c === null ? null : Number(c); };
   const ls = new LineClient(path.join(MC, 'run/localspeech.sock'), 'engine', 'engine');
+  /** this Mac's speech service runs without its speech model: the download has not finished, or the model did not load */
+  let speechModelMissing = false;
+  ls.on('msg', (m: Msg) => { if (m.type === 'hb' && Array.isArray(m.models)) speechModelMissing = m.models_state === 'ready' && !m.models.includes(LOCAL_SPEECH_MODEL); });
   ls.on('msg', (message: Msg) => {
     const request = pttRequests.get(String(message.id));
     if (!request) return;
@@ -249,6 +268,18 @@ async function main(): Promise<void> {
   let onOwnerPause: () => void = () => {}; let pauseTimer: NodeJS.Timeout | undefined;   // bound per call: "still to say"
   const ownerSpeaking = (on: boolean) => { if (!call || on === ownerOn) return; ownerOn = on; emitAttach?.({ type: 'owner_speaking', on });
     clearTimeout(pauseTimer); if (!on) pauseTimer = setTimeout(() => { if (!ownerOn) onOwnerPause(); }, 1500); };
+  // Local speech says with each heartbeat who is speaking: a start this engine never got (it connected, or the call began, in the
+  // middle of a sentence) counts as heard now, unless their end came after it.
+  const lastEnd: Record<string, { epoch: number; sample: number }> = {};
+  ls.on('msg', (m: Msg) => {
+    if (m.type === 'vad' && m.kind === 'end') lastEnd[String(m.channel)] = { epoch: Number(m.epoch), sample: Number(m.sample) };
+    if (m.type !== 'hb') return;
+    for (const [ch, since] of Object.entries((m.talking ?? {}) as Record<string, { epoch: number; sample: number }>)) {
+      if (lastEnd[ch]?.epoch === since.epoch && since.sample < lastEnd[ch].sample) continue;
+      if (speaking[ch]) { lastVadWall[ch] = Date.now(); continue; }
+      ls.emit('msg', { type: 'vad', channel: ch, kind: 'start', ...since });
+    }
+  });
   ls.on('msg', (m: Msg) => { if (m.type !== 'vad') return; const ch = String(m.channel); lastSpeech[ch] = hostNs(); lastVadWall[ch] = Date.now(); if (ch === 'mic' && m.kind === 'start' && !speaking.mic) micSpeechAt = Date.now(); speaking[ch] = m.kind === 'start'; activity.vad_events++; 
     if (ch === 'mic' && pttDown) armPttGuard();
     if (ch === 'mic' && !(pttDown || Date.now() < pttUntil)) { clearTimeout(ownerOff); ownerSpeaking(m.kind === 'start'); } });
@@ -321,6 +352,7 @@ async function main(): Promise<void> {
     if (!existing) fs.writeFileSync(path.join(dir, 'call.json'), JSON.stringify({ call_id: id, slug: brief?.slug ?? 'default', app, started_at: new Date().toISOString() }));
     // the app it had left came back within a minute (capture's rejoin): the same meeting goes on; its notes wait for the real end
     const rejoined = !!existing && e.rejoined === true;
+    if (voicesGo?.callId === id) { clearTimeout(voicesGo.timer); voicesGo = null; }
     if (rejoined) { const cancelled = after.cancel(id);
       try { const cf = path.join(dir, 'call.json'); const cj = JSON.parse(fs.readFileSync(cf, 'utf8')); delete cj.ended_at; delete cj.end_reason; delete cj.duration_s; fs.writeFileSync(cf + '.tmp', JSON.stringify(cj)); fs.renameSync(cf + '.tmp', cf); }
       catch (err) { console.error(JSON.stringify({ event: 'call_json_rejoin_failed', error: String(err) })); }
@@ -366,7 +398,8 @@ async function main(): Promise<void> {
     // Append-only transcript blocks with 10-minute summaries; rebuilt from the call's own logs after an engine restart
     // COPILOT_TEST only: shorter summary windows, so the scenario bench can run a "long call" in minutes
     const testWin = process.env.COPILOT_TEST ? { windowMs: Number(process.env.MC_SUMMARY_WINDOW_MS) || undefined, tailMs: Number(process.env.MC_SUMMARY_TAIL_MS) || undefined } : {};
-    const ctx = new TranscriptContext({ key: keys.anthropic, callId: id, ledger, onSummary: (s) => logs.summaries.append(s), nameOf: (k) => nameOfRef?.(k) ?? null, ...(testWin.windowMs ? { windowMs: testWin.windowMs } : {}), ...(testWin.tailMs ? { tailMs: testWin.tailMs } : {}) });
+    roomRef = null;
+    const ctx = new TranscriptContext({ key: keys.anthropic, callId: id, ledger, onSummary: (s) => logs.summaries.append(s), nameOf: (k) => nameOfRef?.(k) ?? null, spoken: (segId) => roomRef?.spoken(segId) ?? null, ...(testWin.windowMs ? { windowMs: testWin.windowMs } : {}), ...(testWin.tailMs ? { tailMs: testWin.tailMs } : {}) });
     if (existing) {
       const read = (n: string) => fs.existsSync(path.join(dir, 'live', `${n}.jsonl`)) ? fs.readFileSync(path.join(dir, 'live', `${n}.jsonl`), 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }) : [];
       ctx.restore(linesFromTranscript(read('transcript'), ownerName()), summariesFromLog(read('summaries')));
@@ -391,7 +424,7 @@ async function main(): Promise<void> {
     let nameOfRef: ((k: string) => string) | null = null;   // bound below, once the identity tracker exists
     // the Ask box (tiers/ask.ts): one quick answer from the call so far, the brief and the prepared materials
     const ask = new AskEngine({ keys: { anthropic: keys.anthropic ?? '', pokee: keys.pokee ?? '' }, ledger, callId: id, frozenSystem: briefForCall || 'No brief.', lines: () => ctx.named(),
-      files: () => mat?.fullTexts() ?? [], snippets: async (q) => mat ? await mat.search(q) : [], filter: { briefText: briefForCall, briefClients: listOf(briefFm.allowed_clients) },
+      files: () => mat?.fullTexts() ?? [], snippets: async (q) => mat ? await mat.search(q) : [],
       earlier: (q, signal) => earlierFor(q, dir, knownNames(), signal), readMeeting: (d) => meetingText(d),
       emit: (n, a) => { logs.events.append({ type: `ask_${n}`, hint_id: a.hint_id, field: a.field }); attachOut({ ...a, type: n }); } });
     const board = new CardBoard();
@@ -444,6 +477,7 @@ async function main(): Promise<void> {
     const bfm = fs.existsSync(path.join(dir, 'brief.md')) ? frontMatter(path.join(dir, 'brief.md')) : {};
     const names = [...new Set([...(bfm.counterparts ?? '').matchAll(/name:\s*([^,}\]]+)/g)].map((m) => m[1].trim()))];
     const speechContext = { goal: bfm.goal ?? '', names, text: '' };
+    const terms = meetingTerms(glossary, { title: bfm.title ?? '', counterparts: bfm.counterparts ?? '' });
     const localSpeechView = 'processed';
     // an engine that restarted mid-call: per side, where the last word it had written ended (its ring epoch too); the channel reads the
     // missed span back from the ring (resumeFrom). A ring that started again since (another epoch) gives nothing back
@@ -501,20 +535,56 @@ async function main(): Promise<void> {
       const w = embedWaiters.get(String(m.id)); if (w) { embedWaiters.delete(String(m.id)); w(v); } else { embedDone.set(String(m.id), v); setTimeout(() => embedDone.delete(String(m.id)), 10_000); }
     };
     ls.on('msg', onEmbed);
-    const embedSpan = async (epoch: number, first: number, last: number): Promise<Float32Array | null> => {
+    const embedSpan = async (epoch: number, first: number, last: number, channel: 'remote' | 'mic' = 'remote'): Promise<Float32Array | null> => {
       try {
-        const ack = await ls.cmd('embed', { channel: 'remote', epoch, view: localSpeechView, spans: [{ first_sample: first, last_sample: last }] }, 2000);
+        const ack = await ls.cmd('embed', { channel, epoch, view: localSpeechView, spans: [{ first_sample: first, last_sample: last }] }, 2000);
         if (!ack.ok) return null; const aid = String(ack.id);
         if (embedDone.has(aid)) { const v = embedDone.get(aid)!; embedDone.delete(aid); return v; }
         return await new Promise<Float32Array | null>((res) => { embedWaiters.set(aid, res); setTimeout(() => { if (embedWaiters.delete(aid)) res(null); }, 5000); });
       } catch { return null; }
     };
-    const linker = new SpeakerLinker({ nameOf: (k) => ident.labelToName.get(k)?.name ?? null, embed: (sp) => embedSpan(sp.epoch, sp.first_sample, sp.last_sample) });
+    // a line carries the voice worker's own epoch number; local speech knows the sound by the ring's
+    const remoteEpoch = () => feeds.find((f) => f.channel === 'remote')?.sourceMap?.epoch;
+    // people in one room at the person's microphone (people/room.ts): only a recording started by hand can be one
+    const micFeed = feeds.find((f) => f.channel === 'mic')!;
+    const byHand = app === MANUAL_APP;
+    const roomSaved = existing ? readRoom(dir) : null;
+    const room: RoomVoices = new RoomVoices({ possible: byHand, sampleRate: () => micFeed.sampleRate, ownerName, isOwner: isOwnerName,
+      embed: (sp) => embedSpan(micFeed.sourceMap?.epoch ?? sp.epoch, sp.first_sample, sp.last_sample, 'mic'),
+      ...(roomSaved ? { saved: { state: roomSaved, lines: micLinesOf(transcriptRows(dir)) } } : {}),
+      onLine: (segId, parts) => { logs.transcript.append({ kind: 'room', seg_id: segId, parts }); attachOut({ type: 'room_line', seg_id: segId, parts }); },
+      onState: () => roomChanged() });
+    let roomShown = '';
+    /** The room as the window and the files have it, each time it changes. */
+    function roomChanged(): void {
+      const m = { type: 'room', ...room.state, note: room.possible && room.untold ? offText('room_voices', present) || ROOM_ON_THIS_MAC : '' }, sig = JSON.stringify(m);
+      if (sig === roomShown) return;
+      roomShown = sig; keepLive(m); attachOut(m);
+      try { writeRoom(dir, room.state); } catch (error) { console.error(JSON.stringify({ event: 'room_not_saved', error: String(error).slice(0, 200) })); }
+    }
+    if (roomSaved) roomChanged();
+    roomRef = room;
+    const linker = new SpeakerLinker({ nameOf: (k) => ident.labelToName.get(k)?.name ?? null, embed: (sp) => embedSpan(remoteEpoch() ?? sp.epoch, sp.first_sample, sp.last_sample) });
     // the window's per-person rows: voice prints on each 1.5 s of the other side's speech, names from introductions (people/voices.ts)
     const voices = new VoiceRows(embedSpan, names);
+    if (existing) try {
+      const kept = JSON.parse(fs.readFileSync(path.join(dir, 'voices.json'), 'utf8')).persons as Partial<KeptVoice>[];
+      voices.restore(kept.flatMap((v) => Number.isInteger(v.voice) ? [{ voice: v.voice!, joined: v.joined ?? [], given: v.given ?? null, labels: v.labels ?? [] }] : []));
+    } catch { /* the call had no voices yet */ }
+    // local speech outlives the engine and holds the call's voice prints; its socket may connect a moment after the call resumes
+    if (existing) void (async () => {
+      for (let tries = 0; tries < KEPT_VOICES_TRIES; tries++) {
+        try { const kept = (await ls.cmd('kept_voices', { call_id: id })).voices; if (Array.isArray(kept)) { voices.remember(kept.filter((v) => 'voice' in v) as VoicePrint[]); room.remember(kept.filter((v) => 'key' in v) as VoiceVector[]); } return; }
+        catch { await new Promise((r) => setTimeout(r, 500)); }
+      }
+    })();
     const onRemoteVad = (m: Msg) => { if (m.type === 'vad' && m.channel === 'remote') { voices.vad(String(m.kind), Number(m.epoch), Number(m.sample)); echo.remoteVad(m.kind === 'start' ? 'start' : 'end', Date.now());
       } };
     ls.on('msg', onRemoteVad);
+    // they may have been speaking when the call began: its start was told before there was a call to tell
+    const onTalking = (m: Msg) => { const since = m.type === 'hb' ? (m.talking as Record<string, { epoch: number; sample: number }> | undefined)?.remote : undefined;
+      if (since) voices.vad('start', since.epoch, since.sample); };
+    ls.on('msg', onTalking);
     voiceName = (p, name) => {
       voices.click(p, name); const n = name.trim(); if (!n) return true;
       // the name reaches everything that names people (cards, the people strip, the memory of earlier meetings), not only the row
@@ -532,15 +602,19 @@ async function main(): Promise<void> {
       noteNames(''); return true;
     };
     // a remote line's voice (people/voices.ts): kept in the transcript log so a window opened later and the notes after the call see it
-    // serviceLabel: the speech service's linked speaker (p1, p2…); when there is one it decides the person
+    // serviceLabel: the speech service's speaker, linked (p1, p2…) or waiting to be known; when there is one it decides the person
     const tagVoice = (segId: string, a: number, b: number, retryMs: number[], serviceLabel: string | null): number | null => {
       const raw = voices.personOf(a, b);
-      const p = serviceLabel ? voices.labelled(serviceLabel, raw) : raw;
+      // a label that still waits to be known is one speaker too; without a row of its own the print says whose line it is
+      const p = serviceLabel ? voices.labelled(serviceLabel, raw) ?? (serviceLabel.startsWith('pending:') ? raw : null) : raw;
       if (p !== null) { cardCache.setValue(`voice:${segId}`, p); logs.transcript.append({ kind: 'voice', seg_id: segId, voice: p }); return p; }
       const [wait, ...rest] = retryMs;
-      if (wait !== undefined) setTimeout(() => { if (call?.id !== id) return; const q = tagVoice(segId, a, b, rest, serviceLabel); if (q !== null) attachOut({ type: 'transcript_voice', seg_id: segId, voice: q }); }, wait);
+      if (wait !== undefined) setTimeout(() => { if (call?.id !== id || cardCache.getValue(`voice:${segId}`) != null) return; const q = tagVoice(segId, a, b, rest, serviceLabel); if (q !== null) attachOut({ type: 'transcript_voice', seg_id: segId, voice: q }); }, wait);
       return null;
     };
+    /** Lines whose words had no times yet when they came. The service sends the times first and the speaker after: the line gets its
+     *  voice with the times and is settled when the speaker comes, whose person decides. */
+    const untimed = new Set<string>();
     // a line's voice by the name its row has in the window ("Speaker 2" until named); a voice with no row has no name here (
     // a number would be a name the window never shows), so the notes call it what the window does
     const voiceNames = () => { const n = voices.names(); return (p0: number): string | null => { const p = voices.resolve(p0); const i = voices.persons.findIndex((x) => x.id === p); return n[String(p)] ?? (i >= 0 ? `Speaker ${i + 1}` : null); }; };
@@ -551,6 +625,7 @@ async function main(): Promise<void> {
       const nm = ident.labelToName.get(e.from); if (nm && !ident.labelToName.has(e.to)) ident.labelToName.set(e.to, nm); ident.labelToName.delete(e.from);
       if (e.chip_id) attachOut({ type: 'chip', id: e.chip_id, resolved: true });
       ctx.moveVoice(e.from, e.to);
+      voices.relabelled(e.from, e.to);
       // the window moves this voice's earlier lines to the person they turned out to be: one name per voice, never "Them" for the
       // first lines and "Speaker 1" after
       attachOut({ type: 'speaker_relinked', from: e.from, to: e.to, name: displayName(e.to) });
@@ -591,10 +666,15 @@ async function main(): Promise<void> {
       }
       diskFails = fails;
       const remoteCh = channels.find((c) => c.opt.channel === 'remote');
-      const want: HearingWarn[] = !captureOn ? [] : hearing({ now, from: listenFrom,
+      // with no key for a speech service nothing else can write their lines, and with no model here no route is ever taken
+      const madeHere = !can('speech_them') || remoteCh?.router.active === 'local';
+      const heardWarnings: HearingWarn[] = !captureOn ? [] : hearing({ now, from: listenFrom,
         lastRemote: Math.max(lastFinalWall.remote ?? 0, lastVadWall.remote ?? 0, speaking.remote ? now : 0),
         lastMic: Math.max(lastFinalWall.mic ?? 0, lastVadWall.mic ?? 0, speaking.mic ? now : 0),
-        remoteTranscribing: !(remoteCh && remoteCh.router.active === 'local' && !ls.connected), askedOwner, micDenied, remoteAudioDown: fault.capture_remote?.state === 'down', latched: shownWarn.get('hearing') === 'hearing-nothing_since_start' });
+        remoteTranscribing: !(remoteCh && remoteCh.router.active === 'local' && !ls.connected), askedOwner, micDenied, remoteAudioDown: fault.capture_remote?.state === 'down',
+        micAudioDown: fault.capture_mic?.state === 'down', speechModelMissing: madeHere && ls.connected && speechModelMissing, latched: shownWarn.get('hearing') === 'hearing-nothing_since_start' });
+      // in a room nobody is on the other side to be heard
+      const want = heardWarnings.filter((w) => !(room.on && ['nothing_since_start', 'silent_after_you'].includes(w.reason)));
       for (const [id, hid] of shownWarn) if (!want.some((w) => `${w.id}-${w.reason}` === hid)) {
         shownWarn.delete(id); logs.events.append({ type: id === 'hearing' ? 'hearing_ok' : 'mic_ok', was: hid });
         attachOut({ type: 'card_state', hint_id: hid, state: 'dismissed', reason: 'cause_gone' });
@@ -643,14 +723,17 @@ async function main(): Promise<void> {
           if (s.speaker && s.source_timing !== 'pending') { const r = linker.resolve({ session: s.session, label: s.speaker, epoch: s.epoch, first_sample: s.first_sample, last_sample: s.last_sample }); label = r.key; linked = r.linked; }
           else label = 'remote';
         }
+        if (s.channel !== 'mic') room.otherSide(s.text);
         const who = displayName(label);
         // the transcript's line gets the voice its row shows: now if a voice print already covers it, else when one does
-        const voice = s.channel === 'mic' || s.source_timing === 'pending' ? null : tagVoice(segId, s.first_sample, s.last_sample, [2500, 6000], linked && /^p\d+$/.test(label) ? label : null);
+        if (s.channel !== 'mic' && s.source_timing === 'pending') { untimed.add(segId); if (untimed.size > UNTIMED_LINES) untimed.delete(untimed.values().next().value!); }
+        const voice = s.channel === 'mic' || s.source_timing === 'pending' ? null : tagVoice(segId, s.first_sample, s.last_sample, [2500, 6000], label === 'remote' ? null : label);
         ctx.add({ t: Date.now(), who, text: s.text, id: segId, ...(label === 'owner' || label === 'remote' ? {} : { voice: label }) });
         // the meeting window's live transcript (words said on the talk key never get here: they are a command)
         // start: when the words began (the window places a line by when it was said, not by when its final came:
         // the person's finals can come 3-4 s later than the other side's)
-        attachOut({ type: 'transcript', seg_id: segId, who, label, channel: s.channel, text: s.text, t: Date.now(), start: s.source_timing === 'pending' ? null : Math.round(sampleToMs(ch, s.first_sample)), voice, source: s.source ?? '' });   // source: the window marks a backup or on-Mac line
+        attachOut({ type: 'transcript', seg_id: segId, who, label, channel: s.channel, text: s.text, t: Date.now(), start: s.source_timing === 'pending' ? null : Math.round(sampleToMs(ch, s.first_sample)), voice, source: s.source ?? '', lang: langBase(s.lang) });   // source: the window marks a backup or on-Mac line; lang: it offers translation from another language
+        if (s.channel === 'mic') room.line(segId, s);
         const msPerSample = 1000 / ch.feed.sampleRate, startMs = s.first_sample * msPerSample, endMs = s.last_sample * msPerSample;
         // Crosstalk spans are not style evidence
         if (linked && !s.overlap) { cardCache.putTurn({ seg_id: segId, person: label, start_ms: startMs, end_ms: endMs, words: s.text.split(/\s+/).filter(Boolean).length }); reportCardStorage(); }
@@ -715,11 +798,11 @@ async function main(): Promise<void> {
     // counters per call, every 10 s (atomic write), and the latest capture counters it reported
     const countersTimer = setInterval(() => {
       const c = { at: new Date().toISOString(), ask: ask.counters, board: { ...board.counters, suppressed: board.suppressed }, channels: channels.map((x) => ({ channel: x.feed.channel, ...x.counters })),
-        context: ctx.counters, postfilter: pfCounters, capture: captureCounters, speech_activity: activity, local_vendor_agreement: agreement.summary(), relink: linker.counters, echo: { ...echo.counters, ...echoCounters }, spend_usd: ledger.callTotal(id) };
+        context: ctx.counters, postfilter: pfCounters, capture: captureCounters, speech_activity: activity, voices: voices.counters, local_vendor_agreement: agreement.summary(), relink: linker.counters, echo: { ...echo.counters, ...echoCounters }, spend_usd: ledger.callTotal(id) };
       try { fs.writeFileSync(path.join(dir, 'live', 'counters.json.tmp'), JSON.stringify(c, null, 1)); fs.renameSync(path.join(dir, 'live', 'counters.json.tmp'), path.join(dir, 'live', 'counters.json')); } catch { /* the folder went away at call end */ }
     }, 10_000);
     ls.on('msg', onLocalFinal); ls.on('msg', onVadEnd);
-    const unsub = [() => ls.off('msg', onLocalFinal), () => ls.off('msg', onVadEnd), () => ls.off('msg', onRemoteVad), () => { voiceName = () => false; }];
+    const unsub = [() => ls.off('msg', onLocalFinal), () => ls.off('msg', onVadEnd), () => ls.off('msg', onRemoteVad), () => ls.off('msg', onTalking), () => { voiceName = () => false; }];
     for (const ch of channels) {
       // a metadata revision updates the line with the same identity; its own durable record makes a replay apply it once
       ch.on('persist_metadata', (s: Segment, revision?: { revision: number; kind: string; speakers?: { from: string; to: string } }) => {
@@ -729,7 +812,7 @@ async function main(): Promise<void> {
           master_range: s.master_range ?? null, raw_range: s.raw_range ?? null, ...(revision?.speakers ? { speakers_merged: revision.speakers } : {}) });
         if (!logs.transcript.lastOk) throw new Error('voice_transcript_append_failed');
       });
-      ch.on('metadata', (s: Segment) => {
+      ch.on('metadata', (s: Segment, revision?: { speakers?: { from: string; to: string } }) => {
         const identity = s.source_event_id; if (!identity) return;
 
         try {
@@ -747,9 +830,17 @@ async function main(): Promise<void> {
             ctx.setVoice(identity, r.key);
             speaker = { label: r.key, who: displayName(r.key) };
           }
-          attachOut({ type: 'transcript_metadata', seg_id: identity, words: s.words, lang: s.lang ?? null, speaker: s.speaker ?? null,
+          if (s.channel === 'mic') { if (revision?.speakers) room.merged(s.session, revision.speakers.from, revision.speakers.to); else room.told(identity, s); }
+          attachOut({ type: 'transcript_metadata', seg_id: identity, words: s.words, lang: langBase(s.lang), speaker: s.speaker ?? null,
             start: s.source_timing === 'pending' ? null : Math.round(sampleToMs(ch, s.first_sample)), ...(speaker ?? {}) });
-          if (s.source_timing === 'known') voices.onFinal(s.channel, s.first_sample, s.last_sample, s.text, identity);
+          if (s.source_timing === 'known') {
+            if (untimed.has(identity)) {
+              const person = speaker?.label ?? null; if (person) untimed.delete(identity);
+              const voice = tagVoice(identity, s.first_sample, s.last_sample, [2500, 6000], person);
+              if (voice !== null) attachOut({ type: 'transcript_voice', seg_id: identity, voice });
+            }
+            voices.onFinal(s.channel, s.first_sample, s.last_sample, s.text, identity);
+          }
         } catch (error) { logs.events.append({ type: 'voice_secondary_consumer_fault', consumer: 'metadata', seg_id: identity, reason: String(error) }); }
       });
       ch.on('persist_final', (s: Segment) => {
@@ -852,6 +943,11 @@ async function main(): Promise<void> {
         logs.transcript.appendDurable({ kind: 'source_event', used: false, t_ms: Date.now(), consumed_event_id: event.source_event_id, event_kind: event.kind, projection_cursor: cursor, ...fields });
         if (!logs.transcript.lastOk) throw new Error('voice_transcript_append_failed');
       };
+      // what Mimeet told the other side when Speak as was turned on, and whether they heard it
+      const notices = new NoticeLines((row) => {
+        logs.transcript.append(row);
+        attachOut({ type: 'transcript', seg_id: row.seg_id, who: row.who, label: '', channel: row.channel, text: row.text, t: row.t_ms, start: row.start_ms });
+      });
       // main restarted mid-call: the lines already written come back into the views, so later revisions update them in place
       if (existing) {
         let saved = '';
@@ -860,6 +956,7 @@ async function main(): Promise<void> {
           if (!line) continue;
           let x: Segment & { kind?: string; event_kind?: string; unsaid?: Parameters<VoiceMarks['unsaid']>[0] };
           try { x = JSON.parse(line); } catch { continue; }
+          if (x.kind === 'notice') notices.restore(x as unknown as NoticeRow);
           if (x.kind === 'final' && typeof x.source_event_id === 'string' && x.source_ref) viewOf(x.channel)?.restoreLine({ ...x, words: x.words ?? [] });
           // its marks too: those already played again are taken away by what the voice worker tells after its hello
           if (x.kind === 'source_event' && x.event_kind === 'unsaid' && x.unsaid) voiceMarks.unsaid(x.unsaid);
@@ -868,7 +965,7 @@ async function main(): Promise<void> {
       const consumer = new VoiceSourceConsumer({ socketPath: callPaths.workerSocket(MC, id), callId: id, captureInstance: () => captureInstanceId,
         liveDir: path.join(dir, 'live'), maxLineBytes: DEFAULT_TUNABLES.ipc.max_line_bytes, reconnectMs: DEFAULT_TUNABLES.capture.worker_reply_timeout_ms / 4,
         onSocket: (sock) => { voiceWorkerSock = sock; },
-        context: () => ({ glossary: glossary.map((term) => ({ term })), context: { participants: speechContext.names, meeting_terms: [], goal: speechContext.goal } }),
+        context: () => ({ glossary: terms.names.map((term) => ({ term })), context: { participants: speechContext.names, meeting_terms: terms.heard, goal: speechContext.goal } }),
         keys: async (vendors) => keySnapshot.select(vendors),
         log: (e) => logs.events.append(e),
         consume: (event, cursor) => {
@@ -884,6 +981,9 @@ async function main(): Promise<void> {
             case 'gap':
               viewOf(event.source_kind)?.receive(event, cursor);
               durableEvent(event, cursor, { channel: event.source_kind, interval: event.interval, reason: event.reason });
+              // the health line under the notes counts these
+              { const feed = feeds.find((f) => f.channel === event.source_kind);
+                if (feed) logs.health.append({ event: 'gap', dependency: event.source_kind, seconds: samplesToMs(event.interval.end_exclusive - event.interval.first, feed.sampleRate) / 1000 }); }
               setFault(`voice_${event.source_kind}`, 'degraded', event.reason, event.reason);
               return;
             case 'handoff':
@@ -917,6 +1017,7 @@ async function main(): Promise<void> {
           // talk key is held (a command is not speech)
           if (event.type === 'source_health') {
             const view = channels.find((c): c is SpeechView => c instanceof SpeechView && c.opt.channel === event.source_kind);
+            if (view && event.reason !== 'session_failed') view.chose(String(event.provider), event.chosen === true);
             if (view && event.reason === 'session_ready') view.recovered(String(event.provider));
             if (view && event.reason === 'session_failed') view.problem(String(event.provider), String(event.detail ?? 'recognizer_down'));
           }
@@ -930,6 +1031,7 @@ async function main(): Promise<void> {
             const doubt = voiceMarks.doubt({ lane, final_ids: event.final_ids as string[], doubt: event.doubt });
             if (doubt) attachOut({ type: 'voice_mark', ...doubt });
           }
+          if (event.type === 'notice') notices.tell(event);
           if (event.type === 'replayed') for (const mark of voiceMarks.replayed({ lane, admission_id: String(event.admission_id) })) attachOut({ type: 'voice_mark', ...mark });
           if ('again' in event) return;
           logs.events.append({ type: `vw_${type}`, lane, ...(type === 'partial' ? { source_kind: event.source_kind } : fields) });
@@ -974,7 +1076,18 @@ async function main(): Promise<void> {
       const b = ledger.breakdown(id); const sig = JSON.stringify([b.total_usd.toFixed(6), b.lost, b.unpriced, b.speech.map((x) => Math.round(x.seconds)), b.voice]);
       if (sig === spendSig) return; spendSig = sig; lastSpend = b; attachOut({ type: 'spend', ...b });
     };
-    const spendTimer = setInterval(() => { try { drainSpeech(); sendSpend(); } catch (e) { console.error(JSON.stringify({ event: 'spend_tick_failed', error: String(e).slice(0, 200) })); } }, Number(process.env.MC_SPEND_TICK_MS ?? 5000));
+    /** The other side's voices as voices.json keeps them. Saved while the call goes on, so an engine that stops in the middle does not
+     *  take the names with it; each line's own name is written at the end. */
+    const voicesNow = () => { const nm = voiceNames(); return voices.kept().map((v) => ({ ...v, name: nm(v.voice) })); };
+    let voicesSaved = '', printsHeld = 0;
+    const saveVoices = () => {
+      const roomPrints = room.vectors(), prints = voices.counters.prints + roomPrints.reduce((n, v) => n + v.n, 0);
+      if (prints !== printsHeld) { printsHeld = prints; void ls.cmd('keep_voices', { call_id: id, voices: [...voices.prints(), ...roomPrints].slice(0, KEPT_VOICES) }).catch(() => { printsHeld = 0; }); }
+      const persons = JSON.stringify(voicesNow()); if (persons === voicesSaved || persons === '[]') return;
+      const target = path.join(dir, 'voices.json');
+      fs.writeFileSync(`${target}.tmp`, `{"lines":{},"persons":${persons}}`, { mode: 0o600 }); fs.renameSync(`${target}.tmp`, target); voicesSaved = persons;
+    };
+    const spendTimer = setInterval(() => { try { drainSpeech(); sendSpend(); saveVoices(); } catch (e) { console.error(JSON.stringify({ event: 'spend_tick_failed', error: String(e).slice(0, 200) })); } }, Number(process.env.MC_SPEND_TICK_MS ?? 5000));
     sendSpend();
     /** Ask with no model key: what this call, its files and earlier meetings hold for the question, shown as found. */
     const findPieces = async (q: string, note = offText('ask', present).replace(/ Until then:.*$/, '')): Promise<string> => {
@@ -983,7 +1096,7 @@ async function main(): Promise<void> {
       const earlier = ((await earlierFor(q, dir, knownNames()).catch(() => null))?.passages ?? []).slice(0, 3).map((p) => ({ where: [p.meeting, p.date, p.who].filter(Boolean).join(', '), text: p.text }));
       return foundText(note, [...inCall, ...files, ...earlier]);
     };
-    call = { id, app, dir, silent: silentCall, cardCache, logs, channels, feeds, ask, board, store, findPieces, writeObserved, peoplePage, ctx, relinkPick: (c, ch) => { linker.pick(c, ch); }, drainSpeech, endExtra: () => { sourceDetach?.(); sourceDetach = null; if (voiceWorkerSock) { voiceWorkerSock.destroy(); voiceWorkerSock = null; } addMaterialsRef = null; ask.stop(); linker.end(); ls.off('msg', onEmbed);
+    call = { id, app, dir, silent: silentCall, cardCache, logs, channels, feeds, ask, board, store, findPieces, writeObserved, peoplePage, ctx, relinkPick: (c, ch) => { linker.pick(c, ch); }, drainSpeech, endExtra: () => { sourceDetach?.(); sourceDetach = null; if (voiceWorkerSock) { voiceWorkerSock.destroy(); voiceWorkerSock = null; } addMaterialsRef = null; ask.stop(); linker.end(); room.end(); ls.off('msg', onEmbed);
     warnDevices();   // a device report that came before the call
       const writeSpendSnapshot = () => { try { drainSpeech(); fs.writeFileSync(path.join(dir, 'spend.json'), JSON.stringify(ledger.breakdown(id), null, 1)); } catch { /* the folder went away */ } };
       writeSpendSnapshot();
@@ -1004,8 +1117,7 @@ async function main(): Promise<void> {
           offset = page.nextOffset;
         }
         for (const [seg, name] of learned) writeName(seg, name);   // lines no voice print covered
-        const persons = voices.persons.map((x) => ({ voice: x.id, name: nm(x.id) }));
-        fs.writeSync(fd, `},"persons":${JSON.stringify(persons)}}`); fs.fsyncSync(fd); fs.closeSync(fd); fs.renameSync(temp, target);
+        fs.writeSync(fd, `},"persons":${JSON.stringify(voicesNow())}}`); fs.fsyncSync(fd); fs.closeSync(fd); fs.renameSync(temp, target);
       } catch { /* a degraded cache is surfaced as card_storage */ }
       }, timers: [spendTimer, levelsTimer, hearingTimer, peopleTimer, wmTimer, countersTimer, setInterval(() => void ctx.tick(), process.env.COPILOT_TEST && process.env.MC_SUMMARY_WINDOW_MS ? 1000 : 15_000)], unsub };
     attachOut({ type: 'call', call: { call_id: id, app, dir } });
@@ -1021,6 +1133,9 @@ async function main(): Promise<void> {
   // the logs and leaves a marker; the call resumes in the same folder, and its notes come at the real end (or, if it ended while the
   // engine was down, on the next start: finishOrphan).
   const openCallFile = path.join(MC, 'run/engine-open-call.json');
+  /** The call that ended last and the timer that lets its voices go. The call continuing stops it: left running, it would take the
+   *  voices away while the app is gone a second time. */
+  let voicesGo: { callId: string; timer: NodeJS.Timeout } | null = null;
   function endCall(reason: string, final = true): void {
     if (!call) return;
     if (!final) {
@@ -1044,6 +1159,9 @@ async function main(): Promise<void> {
     try { call.writeObserved(); } catch (e) { console.error(JSON.stringify({ event: 'people_observed_failed', error: String(e) })); }
     after.enqueue(call.id, call.dir, reason === 'app_released' ? REJOIN_NOTES_DELAY_MS : 0);
     call.timers.forEach((t) => clearInterval(t)); call.unsub.forEach((f) => f()); call.channels.forEach((c) => c.stop()); call.feeds.forEach((f) => f.stopFeed()); call.endExtra();
+    // the prints go with the call; an app that comes back within the minute goes on with the same call and the same voices
+    const ended = call.id;
+    voicesGo = { callId: ended, timer: setTimeout(() => void ls.cmd('keep_voices', { call_id: ended, voices: [] }).catch(() => {}), reason === 'app_released' ? REJOIN_NOTES_DELAY_MS : 0) };
     call.cardCache.close('closed'); if (liveCardCache === call.cardCache) liveCardCache = null;
     Object.values(call.logs).forEach((l) => l.close());
     call = null; lastPeople = [];
@@ -1061,7 +1179,21 @@ async function main(): Promise<void> {
   // presses Record, and every unrecorded call would leave an empty meeting behind). Until then capture's
   // "Record this call?" is all there is. A call that already has a folder (an engine restart, recording paused) goes on as before.
   let pendingCall: Msg | null = null;
-  const hasFolder = (id: string) => fs.existsSync(meetings) && fs.readdirSync(meetings).some((d) => { try { return JSON.parse(fs.readFileSync(path.join(meetings, d, 'call.json'), 'utf8')).call_id === id; } catch { return false; } });
+  /** The meeting folder of a call, whether it still runs or not. */
+  function folderOf(id: string): string | null {
+    const name = fs.existsSync(meetings) ? fs.readdirSync(meetings).find((d) => { try { return JSON.parse(fs.readFileSync(path.join(meetings, d, 'call.json'), 'utf8')).call_id === id; } catch { return false; } }) : undefined;
+    return name === undefined ? null : path.join(meetings, name);
+  }
+  /** Who is who in a room, said after the call: the transcript, Ask and the notes already written follow. */
+  function pickInFinishedCall(callId: string, pick: RoomPick): boolean {
+    const dir = folderOf(callId), state = dir ? readRoom(dir) : null;
+    if (!dir || !state || !applyPick(state, pick, isOwnerName)) return false;
+    writeRoom(dir, state);
+    nameNotes(dir, state, ownerName());
+    attachOut({ type: 'room_saved', call_id: callId });
+    return true;
+  }
+  const hasFolder = (id: string) => folderOf(id) !== null;
   const startWhenRecorded = (m: Msg) => {
     if (!captureOn && !hasFolder(String(m.call_id))) { pendingCall = m; return; }
     pendingCall = null; startCall(m).catch(callStartFailed);
@@ -1080,7 +1212,7 @@ async function main(): Promise<void> {
     if (m.type === 'device') { lastDevice[String(m.channel)] = m; warnDevices(); }
     else if (m.type === 'headset') { if (m.present === false) setFault('headset', 'degraded', 'no headphones: their voice can reach your mic and count as yours'); else if (fault.headset) setFault('headset', 'ok', 'headphones'); }
     // a recording by hand took over the call app that started with it: the meeting is named after it, and it ends with it
-    else if (m.type === 'call_app' && call && call.id === String(m.call_id)) { const app = String(m.app_bundle_id); call.logs.events.append({ type: 'call_app', app });
+    else if (m.type === 'call_app' && call && call.id === String(m.call_id)) { roomRef?.otherSide(null); const app = String(m.app_bundle_id); call.logs.events.append({ type: 'call_app', app });
       try { const cf = path.join(call.dir, 'call.json'); const cj = JSON.parse(fs.readFileSync(cf, 'utf8')); cj.app = app; fs.writeFileSync(cf + '.tmp', JSON.stringify(cj)); fs.renameSync(cf + '.tmp', cf); } catch (err) { console.error(JSON.stringify({ event: 'call_json_app_failed', error: String(err) })); } }
     else if (m.type === 'tap_exclude') { call?.logs.events.append({ type: 'tap_exclude', excluded: m.excluded ?? null, players: m.players ?? null }); }
     else if (m.type === 'call_ended') { if (pendingCall && String(pendingCall.call_id) === String(m.call_id)) pendingCall = null; if (call?.silent) return; endCall(String(m.reason)); }   // capture never owns a text call or text practice
@@ -1099,6 +1231,12 @@ async function main(): Promise<void> {
     try { const cf = path.join(m.dir, 'call.json'); const cj = JSON.parse(fs.readFileSync(cf, 'utf8'));
       if (!cj.ended_at) { cj.ended_at = new Date().toISOString(); cj.end_reason = 'ended_while_engine_down'; cj.duration_s = Math.round((Date.parse(cj.ended_at) - Date.parse(cj.started_at)) / 1000); fs.writeFileSync(cf + '.tmp', JSON.stringify(cj)); fs.renameSync(cf + '.tmp', cf); }
     } catch (e) { console.error(JSON.stringify({ event: 'orphan_call_json_failed', error: String(e) })); }
+    void ls.cmd('keep_voices', { call_id: m.call_id, voices: [] }).catch(() => {});
+    try {
+      const file = path.join(m.dir, 'voices.json'), names = namesByVoice(m.dir);
+      let persons: unknown = []; try { persons = JSON.parse(fs.readFileSync(file, 'utf8')).persons; } catch { /* no voice was saved: the names learned from the lines are enough */ }
+      if (names.size) { fs.writeFileSync(`${file}.tmp`, JSON.stringify({ lines: Object.fromEntries(names), persons }), { mode: 0o600 }); fs.renameSync(`${file}.tmp`, file); }
+    } catch (e) { console.error(JSON.stringify({ event: 'orphan_names_failed', error: String(e) })); }
     after.enqueue(m.call_id, m.dir);
     console.error(JSON.stringify({ event: 'orphan_call_finished', call_id: m.call_id }));
   }
@@ -1123,7 +1261,9 @@ async function main(): Promise<void> {
           else { const held = call.id; setTimeout(() => { void cap.cmd('status').then((s2) => { const c2 = s2.call as { call_id?: string } | null;
             if (call?.id === held && c2?.call_id !== held && s2.resumable_call !== held) endCall('recorder_restarted'); }).catch(() => {}); }, RESUME_RECHECK_MS).unref(); }
         }
-        if (c && !call) startWhenRecorded({ call_id: c.call_id, app_bundle_id: c.app_bundle_id } as unknown as Msg);
+        // a call that began before this engine was there and is not recorded yet: known from here on, so that Record makes its meeting
+        const going = c ?? (st.unrecorded_call as typeof c | undefined) ?? null;
+        if (going && !call) startWhenRecorded({ call_id: going.call_id, app_bundle_id: going.app_bundle_id } as unknown as Msg);
         if (fault.resume) setFault('resume', 'ok', 'resumed');
       } catch (e) {
         console.error(JSON.stringify({ event: 'resume_failed', attempt: n, error: String((e as Error)?.stack ?? e).slice(0, 600) }));
@@ -1148,7 +1288,7 @@ async function main(): Promise<void> {
     if (!can('catch_up')) { attachOut({ type: 'catch_up', bullets: [offText('catch_up', present)] }); return; }
     if (!lines.length) { attachOut({ type: 'catch_up', bullets: ['Nothing was said in the last 3 minutes.'] }); return; }
     const sm = await call.ctx.summarise(lines);
-    attachOut({ type: 'catch_up', bullets: sm ? [sm.summary, ...sm.open_questions.map((q) => `Open: ${q}`), ...sm.commitments.map((c) => `Promise: ${c}`)] : ['Could not summarise right now (model unavailable).'] });
+    attachOut({ type: 'catch_up', bullets: sm ? [sm.summary, ...sm.open_questions.map((q) => `Open: ${q}`), ...sm.commitments.map((c) => `Promise: ${c}`)] : ['The summary did not come. Try again in a moment.'] });
   }
   /** A typed or spoken question to the copilot: an answer card through the deep answer and its tools. */
   function ask(text: string): void {
@@ -1222,6 +1362,7 @@ async function main(): Promise<void> {
     else ask(text);
   }
   // Page commands and bar hotkeys share one handler: both act on a named card, or on the current one.
+  let roomRef: RoomVoices | null = null;   // the voices at the microphone of the call that runs
   let voiceName: (p: number, name: string) => boolean = () => false;   // bound per call (the person names a voice in the window)
   const act = (cmd: string, hintId: string | null, extra: Record<string, unknown> = {}): boolean => {
     call?.logs.events.append({ type: 'user_action', cmd, hint_id: hintId, ...extra });
@@ -1261,9 +1402,15 @@ async function main(): Promise<void> {
       case 'add_material': { const ps = Array.isArray(extra.paths) ? extra.paths.filter((x): x is string => typeof x === 'string' && path.isAbsolute(x)) : [];
         if (!call || !addMaterialsRef || !ps.length) return false; const c = call; void addMaterialsRef(ps).catch((e) => c.logs.events.append({ type: 'material_add_error', why: String(e) })); return true; }
       case 'ask': { const t = String(extra.text ?? '').trim(); if (t && call) { ask(t); return true; } return false; }
+      case 'room_voice': {
+        const voice = String(extra.chip_id ?? ''), choice = extra.value;
+        const pick: RoomPick | null = choice === 'only_me' ? { choice } : choice === 'me' || choice === 'not_me' ? { voice, choice } : typeof extra.choice === 'string' ? { voice, name: extra.choice } : null;
+        if (!pick) return false;
+        return call && (!extra.call_id || extra.call_id === call.id) ? !!roomRef?.pick(pick) : pickInFinishedCall(String(extra.call_id ?? ''), pick);
+      }
       case 'speaker_name': { const m = /^voice:(\d+)$/.exec(String(extra.chip_id ?? '')); return !!call && !!m && voiceName(Number(m[1]), String(extra.choice ?? '')); }
       // "mark this moment" : the last lines go to the notes' "Marked in the call"
-      case 'mark': { if (!call) return false; const lines = call.ctx.tail(3); call.logs.notes.append({ seg_id: null, rule_id: 'mark', text: lines.join(' / ') || 'Marked' }); attachOut({ type: 'ptt', state: 'heard', text: 'Marked for the notes', command: 'mark' }); return true; }
+      case 'mark': { if (!call) return false; const lines = call.ctx.named(call.ctx.lines.slice(-3)).map((l) => `${l.who}: ${l.text}`); call.logs.notes.append({ seg_id: null, rule_id: 'mark', text: lines.join(' / ') || 'Marked' }); attachOut({ type: 'ptt', state: 'heard', text: 'Marked for the notes', command: 'mark' }); return true; }
       default: return false;
     }
   };

@@ -17,6 +17,8 @@ const BOOLEAN_FIELDS = ['flush', 'close_context', 'close_socket', 'keep_alive'];
 export type DialogueMockOptions = {
   apiKey?: string;
   acceptModels?: string[] | null;
+  /** the voices the service has; any other is refused as the real one refuses it */
+  acceptVoices?: string[] | null;
   languages?: string[];
   framesPerChar?: number;
   fragmentSizes?: number[];
@@ -26,6 +28,8 @@ export type DialogueMockOptions = {
   timeline?: string[];
   /** how long the service thinks before the first sound of a text */
   delayMs?: (text: string) => number;
+  /** how long the service takes between two pieces of the sound of a text */
+  betweenPiecesMs?: (text: string) => number;
 };
 
 export type ContextRecord = {
@@ -61,7 +65,7 @@ export type ConnectionRecord = {
 };
 
 export type FailurePlan = { code: string; afterAudioMessages: number };
-export type ProtocolError = { message: string; error: string; code: string; param: string | null };
+export type ProtocolError = { message: string; error: string; code: string | number; param?: string | null };
 
 export interface ServerLink {
   send(text: string): void;
@@ -90,6 +94,7 @@ export class DialogueMock {
     this.timeline = options.timeline ?? [];
     this.options = {
       acceptModels: options.acceptModels ?? null,
+      acceptVoices: options.acceptVoices ?? null,
       languages: options.languages ?? V4_TURBO_LANGUAGES,
       framesPerChar: options.framesPerChar ?? 480,
       fragmentSizes: options.fragmentSizes ?? ODD_FRAGMENT_SIZES,
@@ -97,6 +102,7 @@ export class DialogueMock {
       contextIdleMs: options.contextIdleMs ?? CONTEXT_IDLE_MS,
       alignment: options.alignment ?? 'none',
       delayMs: options.delayMs ?? (() => 0),
+      betweenPiecesMs: options.betweenPiecesMs ?? (() => 0),
     };
   }
 
@@ -221,12 +227,12 @@ export class DialogueConnection {
   }
 
   private fail(error: ProtocolError): void {
-    this.mock.refuse(error.code, `${error.message} (${error.param ?? ''})`);
+    this.mock.refuse(typeof error.code === 'string' ? error.code : error.error, `${error.message} (${error.param ?? ''})`);
     for (const context of this.contexts.values()) context.failed = true;
     this.emit({ message: error.message, error: error.error, code: error.code, param: error.param });
     this.record.closedBy = 'server';
     this.shutdown();
-    this.link.close(1008, error.code);
+    this.link.close(1008, typeof error.code === 'string' ? error.code : error.error);
   }
 
   private shutdown(): void {
@@ -271,6 +277,10 @@ export class DialogueConnection {
       // "Could not validate message: voices.0: Input should be a valid string")
       for (const [index, voice] of body.voices.entries()) {
         if (typeof voice !== 'string' || !voice) return bad('validation_error', `Could not validate message: voices.${index}: Input should be a valid string`, 'voices');
+        // as the real socket does it: the kind of error is in `error`, and `code` is only the close code
+        if (this.mock.options.acceptVoices !== null && !this.mock.options.acceptVoices.includes(voice)) {
+          return { message: `A voice with voice_id '${voice}' was not found.`, error: 'voice_not_found', code: 1008 };
+        }
       }
     } else {
       for (const key of ['voices', 'voice_settings', 'pronunciation_dictionary_locators']) if (key in body) return bad('first_message_only', `${key} is allowed only in the first message of a context`, key);
@@ -387,6 +397,7 @@ export class DialogueConnection {
     const sizes = this.mock.options.fragmentSizes;
     const pieces = fragments(bytes, [Math.max(1, Math.min(sizes[0], Math.ceil(bytes.length / 2))), ...sizes.slice(1)]);
     if (this.mock.options.alignment === 'counter_first' && text.length > 0) this.emit({ alignment: { characters: [...text], character_start_times_seconds: [], character_end_times_seconds: [] }, normalized_alignment: null, context_id: context.id });
+    const between = text ? this.mock.options.betweenPiecesMs(text) : 0;
     let sentInThisPass = 0;
     for (const piece of pieces) {
       if (this.dead) return;
@@ -403,7 +414,7 @@ export class DialogueConnection {
         context.turnFinalAtAudioMessage = context.audioMessages;
         this.emit({ is_final_audio_for_turn: true, context_id: context.id });
       }
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => { if (between > 0) setTimeout(resolve, between); else setImmediate(resolve); });
     }
     if (final) {
       if (context.turnFinalAtAudioMessage === null) this.emit({ is_final_audio_for_turn: true, context_id: context.id });

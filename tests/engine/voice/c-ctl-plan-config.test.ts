@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { field } from './fixtures/wait.ts';
 import {
-  COST_CHANGES_FIELD, COST_LIMIT_FIELD, OBSERVE, STOCK_HIGHER_VOICE, STOCK_LOWER_VOICE, apiConsent, deepFreeze, fluxProfile, isSelectable, manifestDate,
+  COST_CHANGES_FIELD, COST_LIMIT_FIELD, OBSERVE, STOCK_HIGHER_VOICE, STOCK_LOWER_VOICE, WITHDRAWN_VOICES, apiConsent, deepFreeze, fluxProfile, isSelectable, manifestDate,
   planOf, resolveInput, resolveVoicePlan, savedPlan, scribeProfile, sonioxProfile, synthesisRoute, targetOptions, tunablesWith, type Dict,
 } from './fixtures/ctl-shapes.ts';
 
@@ -75,6 +75,14 @@ describe('the plan is built from configuration, tunables and the lane', () => {
       const plan = planOf(build({ config: configWith(saved ? { stock_voice: saved } : {}) }));
       assert.equal(field(plan.synthesis, 'voice_id'), voiceId, String(saved));
       assert.equal(field(plan.synthesis, 'preset'), preset, String(saved));
+    }
+  });
+
+  // failure: after 31 December 2026 nobody without a recorded voice hears any translation
+  it('speaks in no voice the service withdraws', () => {
+    for (const lane of ['speak', 'listen']) for (const saved of ['lower', 'higher', 'auto']) {
+      const voice = String(field(planOf(build({ lane, target: 'en', config: configWith({ stock_voice: saved }) })).synthesis, 'voice_id'));
+      assert.ok(!WITHDRAWN_VOICES.includes(voice), `${lane} ${saved} speaks in ${voice}`);
     }
   });
 

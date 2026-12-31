@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { field } from './fixtures/wait.ts';
-import { VOICE_REASON_PREFIX_WORDS } from '../../../engine/src/keys/capabilities.ts';
+import { offText, VOICE_REASON_PREFIX_WORDS } from '../../../engine/src/keys/capabilities.ts';
 import {
   LEAKS, MUTED_CLAIMS, NO_KEYS, PREFIXED_REASONS, REASONS, can, keys, missingKeysOf, reasonPrefixWords, reasonWords, voiceReasonText, voiceStageList, voiceStages,
 } from './fixtures/ctl-shapes.ts';
@@ -39,6 +39,19 @@ describe('a feature that needs a key is off until the key is there', () => {
     assert.equal(can('ask', keys('anthropic')), true);
     assert.equal(can('ask', keys('pokee')), true);
     assert.equal(can('ask', keys('elevenlabs', 'soniox', 'deepgram')), false);
+  });
+});
+
+describe('telling apart the people in one room', () => {
+  // catches: a recognizer that writes no speakers counts as one that does
+  it('needs a service that says who speaks, and either of the two is enough', () => {
+    for (const service of ['elevenlabs', 'soniox'] as const) assert.equal(can('room_voices', keys(service)), true, service);
+    for (const have of [NO_KEYS, keys('deepgram'), keys('anthropic')]) assert.equal(can('room_voices', have), false);
+  });
+  it('says which key would do it and what the transcript is until then, and nothing once it is there', () => {
+    const words = offText('room_voices', NO_KEYS as never);
+    assertPlainWords(words, 'room_voices'); assert.match(words, /ElevenLabs or Soniox key/); assert.match(words, /written as you/);
+    assert.equal(offText('room_voices', keys('soniox') as never), '');
   });
 });
 
@@ -114,6 +127,21 @@ describe('every reason reaches the person as plain words', () => {
     assertPlainWords(words, 'recognizer_refused:quota_exceeded', ['recognizer_refused', 'quota']);
     assert.match(words, /no credit left/);
     assert.notEqual(words, voiceReasonText('recognizer_refused:auth_error'));
+  });
+
+  // catches: a voice the service withdrew, or a plan or credit that ran out, is blamed on a key that is right
+  it('names the voice, the plan or the credit when one of them stopped the voice, not the key', () => {
+    const cases: [string, RegExp][] = [['voice_not_found', /no longer has this voice/], ['subscription_required', /plan/], ['voice_access_denied', /plan/],
+      ['quota_exceeded', /no credit left/], ['insufficient_credits', /no credit left/],
+      // ElevenLabs gives this one name to both: no credit left, and a library voice asked for on its free plan
+      ['payment_required', /plan .*credit/], ['paid_plan_required', /plan .*credit/], ['http_402', /plan .*credit/]];
+    for (const [code, says] of cases) {
+      const words = voiceReasonText(`synthesis_refused:${code}`);
+      assertPlainWords(words, code, ['synthesis_refused', code]);
+      assert.match(words, says, code);
+      assert.doesNotMatch(words, /\bkey\b/i, code);
+    }
+    assert.match(voiceReasonText('synthesis_refused:http_401'), /\bkey\b/i);
   });
 
   // catches: the prefixed reasons have no entry in the table the window receives

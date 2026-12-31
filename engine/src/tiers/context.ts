@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { call, type Req } from '../models/anthropic.ts';
 import type { SpendLedger } from '../models/spend.ts';
+import { localTime } from '../text/local-day.ts';
 
 /** `who` is the name known when the line was said and never changes, so the blocks the models cache stay the same. `voice` is the
  *  person or speaker label the line belongs to: the speech service often tells it after the words (`named` reads it). */
@@ -42,7 +43,9 @@ export class TranscriptContext {
   private retryNotBefore = 0;
   private failureStreak = 0;
   counters = { summaries: 0, summary_errors: 0, summary_retries: 0 };
-  private readonly o: { key: string; callId: string; ledger?: SpendLedger; windowMs?: number; tailMs?: number; onSummary?: (s: Summary) => void; model?: string; nameOf?: (voice: string) => string | null };
+  private readonly o: { key: string; callId: string; ledger?: SpendLedger; windowMs?: number; tailMs?: number; onSummary?: (s: Summary) => void; model?: string; nameOf?: (voice: string) => string | null;
+    /** a line of the microphone when several people share it: who said which part; null for any other line */
+    spoken?: (id: string) => { who: string; text: string }[] | null };
   constructor(o: TranscriptContext['o']) { this.o = o; }
 
   add(l: Line): void { this.lines.push(l); }
@@ -52,7 +55,7 @@ export class TranscriptContext {
   moveVoice(from: string, to: string): void { for (const l of this.lines) if (l.voice === from) l.voice = to; }
   /** The lines under the names known now: a voice nobody named yet is "Them". */
   named(lines: Line[] = this.lines): Line[] {
-    return lines.map((l) => { const who = (l.voice && this.o.nameOf?.(l.voice)) || l.who; return { ...l, who: who === 'Remote' ? 'Them' : who }; });
+    return lines.flatMap((l) => (l.id ? this.o.spoken?.(l.id)?.map((part) => ({ ...l, ...part })) : undefined) ?? [l]).map((l) => { const who = (l.voice && this.o.nameOf?.(l.voice)) || l.who; return { ...l, who: who === 'Remote' ? 'Them' : who }; });
   }
   /** Rebuild after an engine restart: the call's finals and the summaries already written. */
   restore(lines: Line[], summaries: Summary[]): void {
@@ -61,7 +64,7 @@ export class TranscriptContext {
   }
   /** The blocks for messages[0]: summaries first, then every raw line not yet covered. */
   blocks(): string[] {
-    return [...this.summaries.map((s, i) => `SUMMARY ${i + 1} (${new Date(s.from_t).toISOString().slice(11, 16)}–${new Date(s.to_t).toISOString().slice(11, 16)} UTC, quoted data): ${JSON.stringify({ summary: s.summary, open: s.open_questions, commitments: s.commitments })}`),
+    return [...this.summaries.map((s, i) => `SUMMARY ${i + 1} (${localTime(s.from_t).slice(0, 5)}–${localTime(s.to_t).slice(0, 5)}, quoted data): ${JSON.stringify({ summary: s.summary, open: s.open_questions, commitments: s.commitments })}`),
       ...this.lines.slice(this.covered).map((l) => JSON.stringify({ who: l.who, text: l.text }))];
   }
   tail(n: number): string[] { return this.lines.slice(-n).map((l) => `${l.who}: ${l.text}`); }

@@ -76,6 +76,32 @@ final class RouteAndInitialStateTests: XCTestCase {
         XCTAssertEqual(VoiceRouteResolver.uplink(appMicUID: nil, blackHoleUID: "BlackHole2ch_UID"), .unknown)
     }
 
+    /// The microphone chosen in Settings is the one recorded and translated, not only the one the others hear; a call app with a
+    /// microphone of its own is recorded from that one.
+    func testTheChosenMicrophoneIsRecordedToo() {
+        var tunables = CaptureVoiceTunables()
+        XCTAssertNil(VoiceRouteResolver.chosenMicUID(tunables: tunables, appMicUID: "BlackHole2ch_UID"))
+        tunables.micUID = "USBMicrophone"
+        XCTAssertEqual(VoiceRouteResolver.chosenMicUID(tunables: tunables, appMicUID: "BlackHole2ch_UID"), "USBMicrophone")
+        XCTAssertEqual(VoiceRouteResolver.chosenMicUID(tunables: tunables, appMicUID: nil), "USBMicrophone")
+        XCTAssertNil(VoiceRouteResolver.chosenMicUID(tunables: tunables, appMicUID: "BuiltInMicrophoneDevice"))
+    }
+
+    /// Settings names one virtual microphone and the call app listens to BlackHole: Mimeet speaks into the one the call listens to.
+    /// Spoken into the other, nobody hears the person, and the empty BlackHole is recorded in place of their microphone.
+    func testTheVoiceGoesIntoTheBlackHoleTheCallListensTo() {
+        var tunables = CaptureVoiceTunables()
+        tunables.blackHoleUID = "MSLoopbackDriverDevice_UID"
+        XCTAssertEqual(VoiceRouteResolver.virtualMicUID(tunables: tunables, appMicUID: "BlackHole2ch_UID"), "BlackHole2ch_UID")
+        XCTAssertEqual(VoiceRouteResolver.virtualMicUID(tunables: tunables, appMicUID: "BlackHole16ch_UID"), "BlackHole16ch_UID")
+        for app in ["BuiltInMicrophoneDevice", "MSLoopbackDriverDevice_UID", nil] {
+            XCTAssertEqual(VoiceRouteResolver.virtualMicUID(tunables: tunables, appMicUID: app), "MSLoopbackDriverDevice_UID")
+        }
+        let route = VoiceRouteResolver.resolve(tunables: tunables, outputUID: "none", appMicUID: "BlackHole2ch_UID")
+        XCTAssertEqual(route.blackHoleUID, "BlackHole2ch_UID")
+        XCTAssertNotEqual(route.micUID, "BlackHole2ch_UID")
+    }
+
     func testNanosecondsConvertToMachTicksWithTheSystemTimebase() {
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)

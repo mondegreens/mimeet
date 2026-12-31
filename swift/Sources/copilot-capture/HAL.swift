@@ -54,7 +54,7 @@ enum HAL {
     static func belongs(_ bundle: String, to app: String) -> Bool { bundle == app || bundle.hasPrefix(app + ".") }
     /// The device itself when it has channels in this direction, else the other half of the same headset. A Bluetooth headset is two
     /// devices, "<address>:input" and "<address>:output", and macOS can name the speakers as a browser's microphone: opened as one, they
-    /// start without an error and never deliver a sound.
+    /// never deliver the person's voice.
     static func withSound(_ d: AudioObjectID, input: Bool, channels: (AudioObjectID, Bool) -> Int = { channelCount($0, input: $1) },
                           uid: (AudioObjectID) -> String? = { HAL.uid($0) }, find: (String) -> AudioObjectID? = { device(uid: $0) }) -> AudioObjectID? {
         if channels(d, input) > 0 { return d }
@@ -63,8 +63,43 @@ enum HAL {
         return half
     }
     static func processDevices(_ obj: AudioObjectID, input: Bool) -> [AudioObjectID] {
-        array(obj, kAudioProcessPropertyDevices, input ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput)
-            .compactMap { withSound($0, input: input) }
+        soundDevices(array(obj, kAudioProcessPropertyDevices, input ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput),
+                     sounds: { channelCount($0, input: input) > 0 }, half: { withSound($0, input: input) })
+    }
+    /// The device the first of these processes with one uses. Each process is asked once: headphones that go between two questions
+    /// change the answer, and a lazy `compactMap(…).first` asks twice and stops the recorder when the second answer is empty.
+    static func firstDevice(of processes: [Proc], input: Bool, devices: (AudioObjectID, Bool) -> [AudioObjectID] = { processDevices($0, input: $1) }) -> AudioObjectID? {
+        for process in processes { if let device = devices(process.obj, input).first { return device } }
+        return nil
+    }
+    /// The output an app plays on. A browser keeps the output it used before in its list, so after headphones are put on the Mac's speakers
+    /// can stand first: the system's output is the one, when the app lists it.
+    static func outputDevice(of processes: [Proc], system: AudioObjectID = defaultDevice(input: false),
+                             devices: (AudioObjectID, Bool) -> [AudioObjectID] = { processDevices($0, input: $1) }) -> AudioObjectID? {
+        let listed = processes.flatMap { devices($0.obj, false) }
+        return listed.contains(system) ? system : listed.first
+    }
+    /// The devices of an app's list that have sound in this direction. A browser on a headset lists the headset's speakers among its
+    /// microphones, before the microphone it uses: the other half of a headset stands in only when nothing listed has sound itself.
+    static func soundDevices(_ listed: [AudioObjectID], sounds: (AudioObjectID) -> Bool, half: (AudioObjectID) -> AudioObjectID?) -> [AudioObjectID] {
+        let own = listed.filter(sounds)
+        return own.isEmpty ? listed.compactMap(half) : own
+    }
+    /// macOS names some streams by their USB terminal type instead of its own four letters: 0x0301 a speaker, 0x0302 wired headphones,
+    /// and every other output up to 0x03FF. Microphones are 0x02xx, headsets that do both 0x04xx.
+    private static let usbOutputTerminals: UInt32 = 0x0300
+    /// Whether an input stream carries a microphone or a line. An echo canceller opened in this process gives the output it listens to an
+    /// input stream of its own: what that output plays, on built-in speakers as six channels, under the output's own terminal type or none.
+    static func isRealInput(terminal: UInt32, deviceHasOutput: Bool, transport: String) -> Bool {
+        if [kAudioStreamTerminalTypeSpeaker, kAudioStreamTerminalTypeHeadphones, kAudioStreamTerminalTypeLFESpeaker,
+            kAudioStreamTerminalTypeReceiverSpeaker].contains(terminal) || terminal & 0xFFFF_FF00 == usbOutputTerminals { return false }
+        return terminal != kAudioStreamTerminalTypeUnknown || !deviceHasOutput || ["virtual", "aggregate"].contains(transport)
+    }
+    static func hasRealInput(_ d: AudioObjectID) -> Bool {
+        let hasOutput = !array(d, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput).isEmpty, transport = transport(d)
+        return array(d, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput).contains {
+            isRealInput(terminal: get($0, kAudioStreamPropertyTerminalType, kAudioObjectPropertyScopeGlobal, UInt32(0)), deviceHasOutput: hasOutput, transport: transport)
+        }
     }
 
     // MARK: devices
@@ -94,6 +129,11 @@ enum HAL {
         }
     }
     static func nominalRate(_ d: AudioObjectID) -> Double { get(d, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Double(0)) }
+    /// How fast a running device really goes against its nominal rate, 1 when it does not say.
+    static func speed(_ d: AudioObjectID) -> Double {
+        let nominal = nominalRate(d), actual = get(d, kAudioDevicePropertyActualSampleRate, kAudioObjectPropertyScopeGlobal, Double(0))
+        return nominal > 0 && actual > 0 ? actual / nominal : 1
+    }
     static func isAlive(_ d: AudioObjectID) -> Bool { get(d, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, UInt32(1)) != 0 }
     /// Output latency = device latency + stream latency + safety offset + buffer frame size (output scope).
     static func outputLatencyFrames(_ d: AudioObjectID) -> UInt32 {
@@ -122,15 +162,16 @@ enum HAL {
     static func resolveInput(_ d: AudioObjectID) -> AudioObjectID {
         guard transport(d) == "aggregate" else { return d }
         let subs = array(d, kAudioAggregateDevicePropertyActiveSubDeviceList)
-        return subs.first { !array($0, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput).isEmpty } ?? d
+        return subs.first(where: hasRealInput) ?? d
     }
     static func inputStreamFormat(_ d: AudioObjectID) -> AudioStreamBasicDescription? {
         guard let s = array(d, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput).first else { return nil }
         var a = addr(kAudioStreamPropertyVirtualFormat); var f = AudioStreamBasicDescription(); var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         return AudioObjectGetPropertyData(s, &a, 0, nil, &size, &f) == noErr ? f : nil
     }
-    /// Channels of a device in one direction, from its stream configuration (0 when it has none).
+    /// Channels of a device in one direction, from its stream configuration (0 when it has none, or no microphone or line among them).
     static func channelCount(_ d: AudioObjectID, input: Bool) -> Int {
+        guard !input || hasRealInput(d) else { return 0 }
         var a = addr(kAudioDevicePropertyStreamConfiguration, input ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(d, &a, 0, nil, &size) == noErr, size >= UInt32(MemoryLayout<AudioBufferList>.size) else { return 0 }
@@ -149,8 +190,11 @@ enum HAL {
         return t == "builtin" && get(d, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput, UInt32(0)) == 0x6864_706E
     }
     static func externalDeviceUIDs() -> Set<String> {
-        Set(array(system, kAudioHardwarePropertyDevices).compactMap { uid($0) }.filter { !$0.hasPrefix("io.meetingcopilot.mc.") })
+        Set(array(system, kAudioHardwarePropertyDevices).compactMap { uid($0) }.filter { uid in !ownDevicePrefixes.contains { uid.hasPrefix($0) } })
     }
+    /// Devices that exist only inside this process: the recorder's own, and those macOS makes for its echo canceller and for a unit on
+    /// the default device, under a new name each time. Taken for the person's devices, each one would start the sound again.
+    static let ownDevicePrefixes = ["io.meetingcopilot.mc.", "VPAUAggregateAudioDevice-", "CADefaultDeviceAggregate-"]
     static func ourAggregates() -> [String] {
         array(system, kAudioHardwarePropertyDevices).compactMap { uid($0) }.filter { $0.hasPrefix("io.meetingcopilot.mc.") }
     }

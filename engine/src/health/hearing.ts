@@ -12,6 +12,8 @@ export interface HearingIn {
   askedOwner: number[];         // times of questions to the person since `from`
   micDenied: boolean;          // macOS microphone access is not granted
   remoteAudioDown?: boolean;   // capture gets no sound from the call at all (its I/O stopped: a device change mid-call)
+  micAudioDown?: boolean;      // capture gets no sound from the person's microphone (it did not start, or its I/O stopped)
+  speechModelMissing?: boolean; // this Mac transcribes the call itself, and its speech model is not here yet
   latched?: boolean;           // the lasting "nothing since start" warning is on screen: it stays until their voice is heard (so it does not flap while the person speaks)
 }
 
@@ -30,6 +32,8 @@ export function hearing(h: HearingIn): HearingWarn[] {
   if (h.remoteAudioDown) {
     // certain, and nothing else about their side can be judged while it lasts: said at once, until their sound is back
     out.push({ id: 'hearing', reason: 'audio_stopped', lead: 'Not hearing the other side', text: 'Their sound stopped reaching Mimeet, often after an audio device change. Mimeet is reconnecting; if this stays, stop and start recording again.', lasting: true });
+  } else if (h.speechModelMissing) {
+    out.push({ id: 'hearing', reason: 'speech_model_missing', lead: "This call isn't being transcribed yet", text: 'The speech models are still downloading or did not load. Transcription starts by itself once they are ready.', lasting: true });
   } else if (!h.remoteTranscribing && s(h.from) >= 15) {
     // the call may be fine; what failed is the transcription, and the window must say so rather than blame the speaker
     out.push({ id: 'hearing', reason: 'speech_down', lead: "Their side isn't being transcribed", text: 'The speech services are not answering. The call itself is not affected; retrying.', lasting: true });
@@ -45,6 +49,7 @@ export function hearing(h: HearingIn): HearingWarn[] {
     out.push({ id: 'hearing', reason: 'silent_after_you', lead: 'No recent speech from the call', text: "No speech detected from them for 3 minutes. If they are speaking, check the call app's speaker.", lasting: false });
   }
   if (h.micDenied) out.push({ id: 'mic', reason: 'mic_denied', lead: "Mimeet can't hear you", text: 'Microphone access is off for Mimeet. Turn it on in System Settings, Privacy & Security, Microphone.', lasting: true });
+  else if (h.micAudioDown) out.push({ id: 'mic', reason: 'mic_stopped', lead: 'Not hearing you', text: 'Your microphone did not start or stopped. Mimeet is trying again; if this stays, choose another microphone in System Settings › Sound.', lasting: true });
   else if (!ownerSpoke && heard) {
     const asks = h.askedOwner.filter((t) => t >= h.from);
     if (asks.length >= HEARING.micAsks && s(asks[0]) >= HEARING.micFirstAskS)

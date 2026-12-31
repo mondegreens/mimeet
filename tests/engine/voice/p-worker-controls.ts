@@ -4,7 +4,7 @@
 // receipt counted twice, a cancelled phrase shown as fully said.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { dispositions, parentKeysOf, startTranslating, withWorker, type WorkerRig } from './fixtures/worker-rig.ts';
+import { dispositions, parentKeysOf, startTranslating, withWorker, type LaneName, type WorkerRig } from './fixtures/worker-rig.ts';
 import { waitFor } from './fixtures/wait.ts';
 import { commitsKeyWithPrefix } from './fixtures/journal-faultable.ts';
 
@@ -42,6 +42,41 @@ describe('Off and Own act on their own direction only', () => {
     assert.equal(count(spoken(rig), 'no'), 0, 'Listen spoke on a lost device');
     assert.ok(rig.capture.laneFaults('listen').some((f) => f.reason === 'device_lost'));
     assert.equal(rig.capture.laneFaults('speak').some((f) => f.reason === 'device_lost'), false);
+  }));
+});
+
+describe('the languages this Mac\'s person is expected to speak', () => {
+  const expected = (rig: WorkerRig): string[][] => (['speak', 'listen'] as const).map((lane) => [...rig.worker.expecting(lane, ['en'])]);
+  // catches: languages are named while Speak as translates, so a phrase in another one is marked as the target and left untranslated
+  it('are named only while Listen as translates and Speak as does not', () => withWorker({ translations: TRANSLATIONS }, async (rig) => {
+    assert.deepEqual(expected(rig), [[], []], 'named before anything told them');
+    await startTranslating(rig, { speak: null, listen: 'ru' });
+    assert.deepEqual(expected(rig), [['en', 'ru'], []]);
+    await rig.activate('speak', 'es');
+    assert.deepEqual(expected(rig), [[], []], 'named while the person is translated');
+    await rig.worker.laneStop({ control_id: 'stop-speak', lane: 'speak', mode: 'own' });
+    assert.deepEqual(expected(rig), [['en', 'ru'], []]);
+    await rig.worker.laneStop({ control_id: 'stop-listen', lane: 'listen', mode: 'off' });
+    assert.deepEqual(expected(rig), [[], []]);
+  }));
+});
+
+describe('a fault that is over leaves the window', () => {
+  const faults = (rig: WorkerRig, lane: LaneName): string[] => rig.worker.lanes[lane].status().faults.map((f: { reason: string }) => f.reason);
+  // catches: every new Listen as begins with a red sign, because sound skipped once at the start of the call
+  it('leaves what capture tells of its own devices to capture, which knows when it is over', () => withWorker({ translations: TRANSLATIONS }, async (rig) => {
+    await startTranslating(rig, { speak: 'en', listen: 'en' });
+    rig.worker.captureFault({ scope: 'listen', reason: 'bridge_overflow' });
+    rig.worker.captureFault({ scope: 'source_mic', reason: 'vpio_failed' });
+    assert.deepEqual([faults(rig, 'listen'), faults(rig, 'speak')], [[], []]);
+  }));
+  // catches: the red sign stays for the rest of the call after the headphones are back
+  it('takes a lost device back when the device returns', () => withWorker({ translations: TRANSLATIONS }, async (rig) => {
+    await startTranslating(rig, { speak: 'en', listen: 'en' });
+    rig.worker.deviceRoute({ lane: 'listen', output_epoch: 1, state: 'lost' });
+    assert.deepEqual(faults(rig, 'listen'), ['device_lost']);
+    rig.worker.deviceRoute({ lane: 'listen', output_epoch: 1, state: 'ready' });
+    assert.deepEqual(faults(rig, 'listen'), []);
   }));
 });
 

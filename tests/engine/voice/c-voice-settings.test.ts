@@ -35,6 +35,14 @@ describe('the worker keeps the configured speed inside its range', () => {
   }
 });
 
+describe('the other side is told unless the person turned it off', () => {
+  it('is on by default, off when set, and on with an issue for a value that is neither', () => {
+    assert.equal(read().settings.notice, true);
+    assert.equal(read({ notice: false }).settings.notice, false);
+    assert.deepEqual([read({ notice: 'no' }).settings.notice, read({ notice: 'no' }).issues], [true, ['voice_out.notice']]);
+  });
+});
+
 describe('the output format comes from the endpoint', () => {
   for (const [endpoint, tag] of [['dialogue_ws', 'de'], ['dialogue_http_stream', 'ny']] as [string, string][]) {
     it(`resolves 48 kHz mono signed 16-bit PCM for ${endpoint}`, () => {

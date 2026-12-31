@@ -82,20 +82,20 @@ struct LibraryAskBox: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "sparkles").font(.title3).foregroundStyle(Color.accentColor).accessibilityHidden(true)
+                Image(systemName: "sparkles").font(.title3).foregroundStyle(Look.accent).accessibilityHidden(true)
                 TextField("Ask your meetings: what did we decide about pricing? What did Anna send me?", text: $ask.text, axis: .vertical)
                     .lineLimit(1...4).textFieldStyle(.plain).font(.title3).focused($focused).onSubmit { Task { await ask.ask() } }.disabled(ask.busy)
                     .help("Answers from all your meetings: what was said, the notes, the promises and the files you added").cov("home.ask")
-                Button { focused = true; DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { TestStandIns.dictate("home.ask") } } label: { Image(systemName: "mic") }
-                    .buttonStyle(.borderless).help("Dictate").cov("home.ask_mic")
+                DictateButton(field: "home.ask", text: $ask.text) { focused = true }.cov("home.ask_mic")
                 if ask.busy { ProgressView().controlSize(.small) }
                 else {
                     Button { Task { await ask.ask() } } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 24)) }
-                        .buttonStyle(.plain).foregroundStyle(canAsk ? Color.accentColor : Color.secondary.opacity(0.5)).disabled(!canAsk)
+                        .buttonStyle(.plain).foregroundStyle(canAsk ? Look.accent : Color.secondary.opacity(0.5)).disabled(!canAsk)
                         .help("Ask (Return)").accessibilityLabel("Ask").cov("home.ask_send")
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 12).surface(16, glass: true)
+            DictationNote(field: "home.ask")
             if let a = ask.current { answerCard(a).transition(.move(edge: .top).combined(with: .opacity)) }
             if !ask.history.isEmpty {
                 DisclosureGroup(isExpanded: $earlierOpen) {

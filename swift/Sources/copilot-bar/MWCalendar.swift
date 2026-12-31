@@ -210,7 +210,7 @@ final class MacCalendar: CalendarSource {
         case .notDetermined:
             return "Prepare meetings from the Calendar app. Mimeet reads it only after you click Use My Calendar."
         case .denied, .restricted, .writeOnly:
-            return "Mac Calendar access is unavailable. Allow Mimeet under System Settings → Privacy & Security → Calendars, then retry."
+            return "Mac Calendar access is unavailable. Allow Mimeet under System Settings › Privacy & Security › Calendars, then try again."
         case .fullAccess:
             guard UserDefaults.standard.bool(forKey: "calendar.enabled") else { return "Access is granted, but calendar preparation is off." }
             let count = macCalendar.sourceCount ?? 0
@@ -219,7 +219,7 @@ final class MacCalendar: CalendarSource {
                 ? "No calendars are available from the Mac Calendar app. Add or sync an account there, then refresh."
                 : "Connected to \(count) Mac Calendar calendar\(count == 1 ? "" : "s") · last checked \(checked)."
         @unknown default:
-            return "Mac Calendar access could not be confirmed. Check System Settings → Privacy & Security → Calendars."
+            return "Mac Calendar access could not be confirmed. Check System Settings › Privacy & Security › Calendars."
         }
     }
     var accessFeedback: String? { calendarFeedback }
@@ -393,33 +393,54 @@ final class MacCalendar: CalendarSource {
     func turnOn() async -> Bool {
         let ok = await macCalendar.requestAccess()
         UserDefaults.standard.set(ok, forKey: "calendar.enabled")
-        calendarFeedback = ok ? nil : "Mimeet could not access Mac Calendar. Allow it under System Settings → Privacy & Security → Calendars, then try again."
+        calendarFeedback = ok ? nil : "Mimeet could not access Mac Calendar. Allow it under System Settings › Privacy & Security › Calendars, then try again."
         if ok { await tick() }
         return ok
     }
     private static func clockTime(_ date: Date) -> String { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f.string(from: date) }
 }
 
-/// Promises onto the person's Reminders, one OK each. The due date is read on this Mac from the promise's own
-/// words ("by Friday"); macOS asks once. Test builds write to MC_REMINDERS_FILE instead of the real Reminders.
+/// Promises onto the person's Reminders, one OK each. The due day comes from the notes, which know the day of the call; notes without
+/// one leave the promise's own words ("by Friday"), and those mean a day only on the day they were said. macOS asks once. Test builds write to MC_REMINDERS_FILE instead of the real Reminders.
 enum Reminders {
-    static func due(_ when: String?, from: Date = Date()) -> Date? {
-        guard let w = when, !w.isEmpty, let det = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) else { return nil }
-        return det.firstMatch(in: w, range: NSRange(w.startIndex..., in: w))?.date
+    struct Due: Equatable { var date: Date; var allDay: Bool }
+    /// `day`: "YYYY-MM-DD" from the notes. `words`: the promise's own. `meeting`: when the call was, nil for now.
+    static func due(day: String?, words: String?, meeting: Date?, now: Date = Date()) -> Due? {
+        if let day {
+            let parts = day.split(separator: "-").compactMap { Int($0) }
+            if parts.count == 3, let date = Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) { return Due(date: date, allDay: true) }
+        }
+        guard Calendar.current.isDate(meeting ?? now, inSameDayAs: now), let w = words, !w.isEmpty,
+              let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue),
+              let date = detector.firstMatch(in: w, range: NSRange(w.startIndex..., in: w))?.date else { return nil }
+        return Due(date: date, allDay: false)
     }
+    static let noAccess = "Mimeet has no access to Reminders. Allow it in System Settings \u{203A} Privacy & Security \u{203A} Reminders."
+    static let notSaved = "The reminder could not be saved. Open Reminders, then try again."
     static func key(_ dir: String, _ i: Int) -> String { "reminder.\((dir as NSString).lastPathComponent).\(i)" }
     static func added(_ dir: String, _ i: Int) -> Bool { UserDefaults.standard.bool(forKey: key(dir, i)) }
-    @MainActor static func add(_ title: String, when: String?, dir: String, index: Int) async -> Bool {
-        let d = due(when)
+    /// Adds a promise of the notes: `action` as after.json keeps it, `call` as call.json does.
+    @MainActor static func add(action: [String: Any], call: [String: Any], dir: String, index: Int) async -> String? {
+        await add(action["what"] as? String ?? "", day: action["due"] as? String, words: action["when"] as? String, meeting: isoDate(call["started_at"] as? String), dir: dir, index: index)
+    }
+    /// Adds the promise; nil when it is in Reminders, else what happened and what to do.
+    @MainActor private static func add(_ title: String, day: String?, words: String?, meeting: Date?, dir: String, index: Int) async -> String? {
+        let d = due(day: day, words: words, meeting: meeting)
+        // words that name no day by now still go along, as they were said
+        let said = d == nil ? words.flatMap { $0.isEmpty ? nil : $0 } : nil
         if let f = ProcessInfo.processInfo.environment["MC_REMINDERS_FILE"] {
-            let line = JSONLine.encode(["title": title, "due": d.map(isoString) ?? NSNull()]) + "\n"
-            if let h = FileHandle(forWritingAtPath: f) { h.seekToEndOfFile(); h.writeSafely(Data(line.utf8)); try? h.close() } else { FileManager.default.createFile(atPath: f, contents: Data(line.utf8)) }
-            UserDefaults.standard.set(true, forKey: key(dir, index)); return true
+            let line = JSONLine.encode(["title": title, "due": d.map { isoString($0.date) as Any } ?? NSNull(), "all_day": d?.allDay ?? false, "said": said.map { $0 as Any } ?? NSNull()]) + "\n"
+            if let h = FileHandle(forWritingAtPath: f) { h.seekToEndOfFile(); h.writeSafely(Data(line.utf8)); try? h.close() }
+            else if !FileManager.default.createFile(atPath: f, contents: Data(line.utf8)) { return notSaved }   // a file that cannot be made stands for Reminders that refuse
+            UserDefaults.standard.set(true, forKey: key(dir, index)); return nil
         }
         let s = EKEventStore()
-        guard (try? await s.requestFullAccessToReminders()) == true, let cal = s.defaultCalendarForNewReminders() else { return false }
-        let r = EKReminder(eventStore: s); r.title = title; r.calendar = cal
-        if let d { r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: d) }
-        do { try s.save(r, commit: true); UserDefaults.standard.set(true, forKey: key(dir, index)); return true } catch { return false }
+        guard (try? await s.requestFullAccessToReminders()) == true else { return noAccess }
+        guard let cal = s.defaultCalendarForNewReminders() else { return notSaved }
+        let r = EKReminder(eventStore: s); r.title = title; r.calendar = cal; r.notes = said
+        if let d { r.dueDateComponents = Calendar.current.dateComponents(d.allDay ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute], from: d.date) }
+        do { try s.save(r, commit: true); UserDefaults.standard.set(true, forKey: key(dir, index)); return nil } catch {
+            Log.shared.event("reminder_not_saved", ["error": "\(error)"]); return notSaved
+        }
     }
 }

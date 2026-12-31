@@ -125,9 +125,10 @@ final class ProcessedSource {
     }
     var lastSample: Int64 { Int64(ring?.writeIndex ?? 0) }
 
-    /// The processed sample whose sound arrived at `originNs` (may lie ahead of the write index).
+    /// The processed sample whose sound arrived at `originNs` (may lie ahead of the write index). With no stream running, before its first
+    /// sound or after a device change, the next sound follows the last written sample whenever it comes, and the anchor says nothing of it.
     func sample(atOriginNs ns: UInt64) -> Int64 {
-        guard masterRate > 0 else { return 0 }
+        guard masterRate > 0, nextOriginNs != nil else { return lastSample }
         let delta = (Double(ns) - Double(anchor.hostNs.value)) * Double(masterRate) / 1e9
         return max(0, anchor.sample + Int64(delta.rounded(.down)))
     }

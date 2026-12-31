@@ -32,4 +32,12 @@ enum CallApps {
         guard pid > 0, let responsible = responsiblePid?(pid), responsible > 0, responsible != pid else { return "" }
         return NSRunningApplication(processIdentifier: responsible)?.bundleIdentifier
     }
+
+    /// Two copies of one app run at once (a browser that restarted while its old copy stayed): processes of one bundle id that answer
+    /// to different apps. macOS binds a tap made by bundle id to one of them, which can be the copy that plays nothing.
+    static func twoCopies(_ processes: [(pid: pid_t, bundleID: String)], responsible: (pid_t) -> pid_t = { responsiblePid?($0) ?? $0 }) -> Bool {
+        Dictionary(grouping: processes, by: \.bundleID).values.contains { same in
+            same.count > 1 && Set(same.map { responsible($0.pid) }).count > 1
+        }
+    }
 }

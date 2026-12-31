@@ -7,6 +7,7 @@
 //  VC3  a plan without cloning (403): the message says the plan lacks cloning and where plans are listed; VC3b the same as 401
 //  VC4  a refused key (401) and an unusable recording (400) are told apart, each in plain words
 //  VC5  `copilot voice-out clone` end to end (temp keychain): the window's command returns the voice id
+//  VC6  `copilot voice-out languages`, which fills the language menu of setup, names what the voice speaks with no key at all
 // Usage: node --experimental-strip-types tests/engine/voice-clone.ts <out.json>
 import '../persona.mts';
 import { execFile, execFileSync } from 'node:child_process';
@@ -65,6 +66,10 @@ try {
   try { out = (await promisify(execFile)(process.execPath, ['--experimental-strip-types', MAIN, 'voice-out', 'clone', '--file', file, '--name', 'My voice (Mimeet)'], { env: { ...process.env, MC_HOME: mc, MC_KEYCHAIN: KC }, encoding: 'utf8', timeout: 60_000 })).stdout; } catch (e) { out = String((e as { stdout?: string }).stdout ?? e); }
   const j = (() => { try { return JSON.parse(out.slice(out.indexOf('{'))); } catch { return null; } })();
   check('VC5', '`copilot voice-out clone` returns the voice id', j?.ok === true && j?.voice_id === 'mockVoice123', j ?? out.slice(0, 200));
+  const bare = path.join(root, 'none.keychain-db');
+  const listed = JSON.parse((await promisify(execFile)(process.execPath, ['--experimental-strip-types', MAIN, 'voice-out', 'languages'], { env: { ...process.env, MC_HOME: mc, MC_KEYCHAIN: bare }, encoding: 'utf8', timeout: 60_000 })).stdout) as { languages?: { tag: string; name: string }[] };
+  const languages = listed.languages ?? [], tags = languages.map((l) => l.tag);
+  check('VC6', 'the languages of the translated voice are listed, each once and by name, with no key', ['en', 'de', 'ja', 'uk'].every((t) => tags.includes(t)) && new Set(tags).size === tags.length && languages.every((l) => l.name && l.name !== l.tag), { count: tags.length, unnamed: languages.filter((l) => !l.name || l.name === l.tag) });
   try { execFileSync('security', ['delete-keychain', KC]); } catch { /* gone */ }
 } finally { srv.close(); fs.rmSync(root, { recursive: true, force: true }); }
 const all_pass = results.every((r) => r.status === 'PASS');

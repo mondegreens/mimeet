@@ -32,6 +32,8 @@ export class SpeechView extends EventEmitter {
   readonly feed: AudioFeed;
   readonly store: SegmentStore;
   router: { active: ViewRoute } = { active: 'primary' };
+  /** the recognizer the lane was given for its translation: it carries the side by choice, not as a backup */
+  private chosen: string | null = null;
   counters: Record<string, number> = { finals: 0, metadata: 0, conflicts: 0, gaps: 0, corrections: 0, handoffs: 0, unsaid: 0, stray: 0 };
   sourceRef?: SourceFinal['source_ref'];
   private faults: { role: string; kind: string; why: string; retry_in_s: number }[] = [];
@@ -50,10 +52,12 @@ export class SpeechView extends EventEmitter {
   /** Which recognizer carries the side now (a session that became ready, a final, a handoff): the preferred one, another cloud one
    *  (the backup) or this Mac. A change is the window's speech route. */
   carriedBy(provider: string): void {
-    const route: ViewRoute = provider === 'local' ? 'local' : !this.opt.preferred || provider === this.opt.preferred ? 'primary' : 'standby';
+    const route: ViewRoute = provider === 'local' ? 'local' : !this.opt.preferred || provider === this.opt.preferred || provider === this.chosen ? 'primary' : 'standby';
     if (route === this.router.active) return;
     this.router.active = route; this.emit('route', route);
   }
+  /** The recognizer a new session is opened with, and whether the lane's translation asked for it. */
+  chose(provider: string, forTranslation: boolean): void { this.chosen = forTranslation ? provider : null; }
   /** A recognizer that could not carry the side, in its own words ("http_401: …"): the reason under the window's speech route. */
   problem(provider: string, why: string): void {
     const role = provider === this.opt.preferred ? 'primary' : 'standby';

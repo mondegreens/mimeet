@@ -10,7 +10,10 @@ export const wait = (ms: number): Promise<void> => new Promise((resolve) => setT
 export const BOTH = { speak: 'en', listen: 'ru' };
 export const HEARING = { speak: null, listen: 'ru' };
 export type Said = Awaited<ReturnType<WorkerRig['say']>>;
-export type Late = { ms?: number; language?: string; words?: boolean; cause?: string };
+/** The sample of the sound that is captured now, as the rig's source counts. */
+export const sampleNow = (): number => Math.round(Number(process.hrtime.bigint() - 1_000_000_000n) / 1e9 * SAMPLE_RATE);
+/** `from`: the sample its first word begins at; without it the phrases follow each other long before anything sounded. */
+export type Late = { from?: number; ms?: number; language?: string; words?: boolean; cause?: string };
 
 /** A small seeded generator, so a failing mix of delays is the same on every run. */
 export function random(seed: number): () => number {
@@ -21,7 +24,7 @@ export function random(seed: number): () => number {
 const clocks = new WeakMap<WorkerRig, number>();
 /** One phrase as the recognizer sends it: its text now, its words and language `ms` later (never with `words: false`). */
 export async function phrase(rig: WorkerRig, lane: LaneName, text: string, late: Late = {}): Promise<Said> {
-  const words = text.split(' '), step = SAMPLE_RATE / 4, from = clocks.get(rig) ?? 10 * SAMPLE_RATE;
+  const words = text.split(' '), step = SAMPLE_RATE / 4, from = late.from ?? clocks.get(rig) ?? 10 * SAMPLE_RATE;
   clocks.set(rig, from + (words.length + 1) * step);
   const said = await rig.say(lane, text, { language: null, timing: { state: 'pending' }, ...(late.cause ? { cause: late.cause } : {}) });
   if (late.words === false) return said;

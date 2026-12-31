@@ -39,6 +39,10 @@ export type RigOptions = {
   lanes?: Record<string, unknown>;
   /** the glossary as recognizer keyterms, read by the path whenever it opens a session or is told the glossary changed */
   keyterms?: () => string[];
+  /** what the worker says each lane is being interpreted into */
+  interpretingInto?: (lane: string) => string | null;
+  /** the languages the worker expects of each lane */
+  expecting?: (lane: string) => readonly string[];
 };
 
 export type Rig = {
@@ -133,7 +137,8 @@ export async function startRig(o: RigOptions = {}): Promise<Rig> {
   const build = (target: RecordingSink): PathLike => createSourcePath({
     callId: CALL_ID, captureInstance: CAPTURE_INSTANCE, mc: dir, buildSha: 'test', tunables, journal, outbox, sink: target,
     keys: () => keys, capabilities: new OpenCapabilities(), clock: new CaptureClock(tunables.source.clock_jump_tolerance_ms),
-    keyterms: o.keyterms ?? (() => []), context: () => null,
+    keyterms: o.keyterms ?? (() => []), context: () => null, ...(o.interpretingInto ? { interpretingInto: o.interpretingInto } : {}),
+    ...(o.expecting ? { expecting: o.expecting } : {}),
   });
   let path_ = build(sink);
   if (o.startPath !== false) await path_.start(hello);

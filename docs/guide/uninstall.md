@@ -2,7 +2,7 @@
 
 ## Remove Mimeet
 
-Open **Settings** › **General** and choose **Uninstall Mimeet…** (the same command is in the Mimeet menu). Mimeet stops its
+Open **Settings** › **About** and choose **Uninstall Mimeet…** (the same command is in the Mimeet menu). Mimeet stops its
 background helpers, resets its microphone, system audio, calendar and Reminders permissions, deletes its preferences, and moves
 the app to the Trash. You choose what else goes:
 
@@ -11,7 +11,7 @@ the app to the Trash. You choose what else goes:
 - **Meetings and notes**: not checked. When you check it, only what Mimeet made in your meetings folder goes; your own files
   there stay.
 
-Everything deleted except your keys goes to the Trash, so you can put it back until you empty it. Keys are deleted at once.
+What you choose here goes to the Trash with the app, so you can put it back until you empty it. Keys and preferences are deleted at once.
 
 If you installed BlackHole 2ch for Speak as, it stays: it is its maker's driver, and other apps may use it. To remove it, first
 switch any call app whose microphone is BlackHole 2ch back to your real microphone, then follow the steps on the

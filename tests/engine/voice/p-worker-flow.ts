@@ -132,11 +132,11 @@ describe('a failed translation keeps the source and never speaks', () => {
   }));
 });
 
-describe('speech already in the target language is revoiced, not translated', () => {
+describe('speech already in the target language is not translated', () => {
   // catches: already-target speech is dropped or sent to the translator
-  it('revoices an English line on an English Listen lane without a translation request', () => withWorker({}, async (rig) => {
-    await startTranslating(rig, { speak: null, listen: 'en' });
-    await rig.say('listen', 'see you on Friday', { language: 'en' });
+  it('an English line on an English Speak lane is said by the voice as it is', () => withWorker({}, async (rig) => {
+    await startTranslating(rig, { speak: 'en', listen: null });
+    await rig.say('speak', 'see you on Friday', { language: 'en' });
     await rig.waitForText('see you on Friday');
     assert.equal(rig.anthropic.translationCalls().length, 0);
   }));

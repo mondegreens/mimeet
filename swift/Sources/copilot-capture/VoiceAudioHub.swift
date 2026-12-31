@@ -46,7 +46,15 @@ final class VoiceAudioHub {
     fileprivate let maskApplied = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
     fileprivate let inputDelaySlot = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
     fileprivate let listenPull = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
+    /// The frames the headphones took before their latest callback, and the time of that callback, 0 while the pair is being written.
+    fileprivate let listenTaken = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
+    fileprivate let listenTakenNs = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
+    fileprivate var listenFrames: UInt64 = 0
     fileprivate let speakPull = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
+    /// How each lane's voice gives way to the one who listens to it.
+    let speakGivesWay = VoiceGivesWay(), listenGivesWay = VoiceGivesWay()
+    /// The live voice under each lane's translation. The person's own is not sent before their volume for it is known.
+    private let originalUnderneath = OriginalUnderneath(), ownUnderneath = OriginalUnderneath(heard: false)
     fileprivate let inputScratch = UnsafeMutablePointer<Float>.allocate(capacity: maximumFrames)
     fileprivate let renderScratch = UnsafeMutablePointer<Float>.allocate(capacity: maximumFrames)
     fileprivate let discardScratch = UnsafeMutablePointer<Float>.allocate(capacity: maximumFrames)
@@ -64,7 +72,7 @@ final class VoiceAudioHub {
               let reference = mc_spsc_create(96_000 * 2, 4096) else { throw VoiceWireError("queue_full", "hub queues") }
         commandGate = gate; processedMic = mic; ownInput = own; returnReference = reference
         self.listenProgress = listenProgress; self.speakProgress = speakProgress
-        for p in [listenProgram, speakProgram, originalSlot, ownSlot, listenScheduleSlot, speakScheduleSlot, inputErrors, maskApplied, inputDelaySlot, listenPull, speakPull] {
+        for p in [listenProgram, speakProgram, originalSlot, ownSlot, listenScheduleSlot, speakScheduleSlot, inputErrors, maskApplied, inputDelaySlot, listenPull, listenTaken, listenTakenNs, speakPull] {
             p.initialize(to: 0)
         }
         speakProgram.pointee = SpeakProgram.own.rawValue
@@ -76,7 +84,7 @@ final class VoiceAudioHub {
     }
     deinit {
         stop()
-        for p in [listenProgram, speakProgram, originalSlot, ownSlot, listenScheduleSlot, speakScheduleSlot, inputErrors, maskApplied, inputDelaySlot, listenPull, speakPull] {
+        for p in [listenProgram, speakProgram, originalSlot, ownSlot, listenScheduleSlot, speakScheduleSlot, inputErrors, maskApplied, inputDelaySlot, listenPull, listenTaken, listenTakenNs, speakPull] {
             p.deallocate()
         }
         for p in [inputScratch, renderScratch, discardScratch, ownScratch, speakScratch] { p.deallocate() }
@@ -118,6 +126,12 @@ final class VoiceAudioHub {
         if status == noErr { status = Self.get(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 1, &boundMic) }
         if status == noErr { status = Self.get(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &boundOut) }
         if status == noErr && (boundMic != mic || boundOut != output) { status = kAudioUnitErr_InvalidPropertyValue }
+        // a headset whose own microphone was chosen stays in its telephone mode: there is nothing to wait for
+        if status == noErr && HAL.transport(output) == "bluetooth" && HAL.transport(mic) != "bluetooth" {
+            let started = HostClock.ns()
+            let rested = HeadsetRest.wait(now: HostClock.ns, sleep: { usleep(UInt32($0 / 1000)) }, current: { HAL.nominalRate(output) })
+            Log.shared.event("voice_headset_rest", ["rested": rested, "rate": HAL.nominalRate(output), "waited_ms": Int(HostClock.since(started) / 1_000_000)])
+        }
         var offered = AudioStreamBasicDescription()
         if status == noErr { status = Self.get(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &offered) }
         let rate = offered.mSampleRate > 0 ? offered.mSampleRate : HAL.nominalRate(output)
@@ -193,6 +207,7 @@ final class VoiceAudioHub {
     func start() -> OSStatus {
         guard let unit = mainUnit else { return kAudioUnitErr_Uninitialized }
         mc_store_release_u64(listenPull, 0)
+        listenFrames = 0; mc_store_release_u64(listenTakenNs, 0)
         let status = AudioOutputUnitStart(unit)
         guard status == noErr else { stopMain(); return status }
         running = true
@@ -246,12 +261,25 @@ final class VoiceAudioHub {
         return UInt64(max(0, seconds + Double(HAL.outputLatencyFrames(device)) / max(1, HAL.nominalRate(device))) * 1e9)
     }
 
-    func setListenProgram(_ program: ListenProgram) { mc_store_release_u64(listenProgram, program.rawValue) }
+    func setListenProgram(_ program: ListenProgram) {
+        let before = mc_load_acquire_u64(listenProgram)
+        mc_store_release_u64(listenProgram, program.rawValue)
+        // what the person hears is told in the log: the original heard over a translation can then be traced to its moment
+        if before != program.rawValue { Log.shared.event("voice_listen_plays", ["program": "\(program)"]) }
+    }
     func setSpeakProgram(_ program: SpeakProgram) { mc_store_release_u64(speakProgram, program.rawValue) }
+    /// How loud the live voice is under the translation of this lane, from 0 to 1.
+    func setLiveVolume(_ lane: VoiceLane, _ volume: Double) { (lane == .speak ? ownUnderneath : originalUnderneath).set(volume: volume) }
+    func givesWay(_ lane: VoiceLane) -> VoiceGivesWay { lane == .speak ? speakGivesWay : listenGivesWay }
     /// The newest command interval the input callback has applied.
     var appliedMaskGeneration: UInt64 { mc_load_acquire_u64(maskApplied) }
     /// The most frames the headphones and BlackHole have taken in one callback on this route; 0 before the first callback.
     var listenPullFrames: UInt64 { mc_load_acquire_u64(listenPull) }
+    /// What the headphones have taken since the graph started, or nil before the first callback and while the callback is writing it.
+    var listenTook: HeadphonePace.Taken? {
+        let ns = mc_load_acquire_u64(listenTakenNs), frames = mc_load_acquire_u64(listenTaken)
+        return ns > 0 && ns == mc_load_acquire_u64(listenTakenNs) ? .init(ns: ns, frames: frames) : nil
+    }
     var speakPullFrames: UInt64 { mc_load_acquire_u64(speakPull) }
 
     /// Off callbacks: a graph that stopped calling back, or whose input keeps failing, has failed.
@@ -291,10 +319,10 @@ final class VoiceAudioHub {
 
     // MARK: callback bodies (shared with the native fixtures)
 
-    /// The native fixtures' stand-in for a prepared graph: a client rate with no unit and no device. Refused once a unit exists.
+    /// The native fixtures' stand-in for a prepared graph: one rate for both outputs with no unit and no device. Refused once a unit exists.
     func prepareFixture(clientRate rate: Double) -> Bool {
         guard mainUnit == nil, blackHoleUnit == nil, rate > 0 else { return false }
-        clientRate = rate
+        clientRate = rate; blackHoleRate = rate
         return true
     }
     /// Caller samples through the same path AudioUnitRender's output takes (the native fixtures' input boundary). Not for callbacks.
@@ -311,24 +339,31 @@ final class VoiceAudioHub {
         _ = mc_spsc_push(processedMic, inputScratch, frames, 1, origin, 0)
         _ = mc_spsc_push(ownInput, inputScratch, frames, 1, origin, 0)
     }
-    /// Listen: the original queue is always consumed at the output clock; exactly one program reaches the output, and only a
-    /// selected schedule advances.
+    /// Listen: the original queue is always consumed at the output clock; one program reaches the output, the translation with the original
+    /// underneath, and only a selected schedule advances.
     func renderListen(frames: UInt32, hostNs: UInt64, data: UnsafeMutablePointer<AudioBufferList>) {
         if UInt64(frames) > mc_load_relaxed_u64(listenPull) { mc_store_release_u64(listenPull, UInt64(frames)) }
+        mc_store_release_u64(listenTakenNs, 0); mc_store_release_u64(listenTaken, listenFrames); mc_store_release_u64(listenTakenNs, hostNs)
+        listenFrames += UInt64(frames)
         let program = mc_load_acquire_u64(listenProgram)
         if let original = OpaquePointer(bitPattern: UInt(mc_load_acquire_u64(originalSlot))) {
             _ = mc_voice_pcm_pull(original, discardScratch, frames)
         } else { discardScratch.update(repeating: 0, count: Int(frames)) }
         let interpreted = program == ListenProgram.interpreted.rawValue
+        var pulled: UInt32 = 0
         if let schedule = OpaquePointer(bitPattern: UInt(mc_load_acquire_u64(listenScheduleSlot))) {
-            _ = mc_voice_schedule_pull_selected(schedule, renderScratch, frames, interpreted ? 1 : 0)
+            let moves = listenGivesWay.moves(sounds: interpreted, hostNs: hostNs)
+            pulled = mc_voice_schedule_pull_selected(schedule, renderScratch, frames, moves ? 1 : 0)
+            listenGivesWay.shape(renderScratch, frames: frames, rate: clientRate, sounds: interpreted, hostNs: hostNs)
         } else { renderScratch.update(repeating: 0, count: Int(frames)) }
+        if interpreted { put(discardScratch, under: renderScratch, originalUnderneath, listenGivesWay, pulled: pulled, frames: frames, rate: clientRate, hostNs: hostNs) }
+        else { originalUnderneath.rest(heard: program == ListenProgram.original.rawValue) }
         if program == ListenProgram.original.rawValue { copyMono(discardScratch, frames, data) }
         else if interpreted { copyMono(renderScratch, frames, data) }
         else { renderScratch.update(repeating: 0, count: Int(frames)); copyMono(renderScratch, frames, data) }
         mc_lane_progress_publish(listenProgress, hostNs)
     }
-    /// BlackHole: Own, the Speak schedule or nothing; the Own queue is always consumed. The written waveform is the return reference.
+    /// BlackHole: Own, the Speak schedule with Own underneath, or nothing; the Own queue is always consumed. The written waveform is the return reference.
     func renderSpeak(frames: UInt32, hostNs: UInt64, data: UnsafeMutablePointer<AudioBufferList>) {
         if UInt64(frames) > mc_load_relaxed_u64(speakPull) { mc_store_release_u64(speakPull, UInt64(frames)) }
         let program = mc_load_acquire_u64(speakProgram)
@@ -336,14 +371,24 @@ final class VoiceAudioHub {
             _ = mc_voice_pcm_pull(own, ownScratch, frames)
         } else { ownScratch.update(repeating: 0, count: Int(frames)) }
         let translated = program == SpeakProgram.translated.rawValue
+        var pulled: UInt32 = 0
         if let schedule = OpaquePointer(bitPattern: UInt(mc_load_acquire_u64(speakScheduleSlot))) {
-            _ = mc_voice_schedule_pull_selected(schedule, speakScratch, frames, translated ? 1 : 0)
+            let moves = speakGivesWay.moves(sounds: translated, hostNs: hostNs)
+            pulled = mc_voice_schedule_pull_selected(schedule, speakScratch, frames, moves ? 1 : 0)
+            speakGivesWay.shape(speakScratch, frames: frames, rate: blackHoleRate, sounds: translated, hostNs: hostNs)
         } else { speakScratch.update(repeating: 0, count: Int(frames)) }
+        if translated {
+            put(ownScratch, under: speakScratch, ownUnderneath, speakGivesWay, pulled: pulled, frames: frames, rate: blackHoleRate, hostNs: hostNs)
+        } else { ownUnderneath.rest(heard: program == SpeakProgram.own.rawValue) }
         if program == SpeakProgram.own.rawValue { speakScratch.update(from: ownScratch, count: Int(frames)) }
         else if !translated { speakScratch.update(repeating: 0, count: Int(frames)) }
         copyMono(speakScratch, frames, data)
         _ = mc_spsc_push(returnReference, speakScratch, frames, 1, hostNs, 0)
         mc_lane_progress_publish(speakProgress, hostNs)
+    }
+    private func put(_ live: UnsafePointer<Float>, under samples: UnsafeMutablePointer<Float>, _ underneath: OriginalUnderneath, _ way: VoiceGivesWay,
+                     pulled: UInt32, frames: UInt32, rate: Double, hostNs: UInt64) {
+        underneath.mix(live, into: samples, frames: frames, rate: rate, sounds: pulled > 0, paused: way.paused(hostNs: hostNs), hostNs: hostNs)
     }
 }
 

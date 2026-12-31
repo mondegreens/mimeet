@@ -8,6 +8,18 @@ import AppKit
 import CopilotKit
 import SwiftUI
 
+/// The sentence with which the person asks the others about the recording. The person says it, or sends it in the call's chat: a call
+/// app hears Mimeet itself only while Speak as is on. The switch in Settings › Translation turns it off.
+@MainActor enum TellOthers {
+    static let before = "I'd like to record this call for notes. Is that okay?"
+    static let recording = "I'm recording this call for notes. Is that okay?"
+    static var enabled: Bool { Config.section("voice_out")["notice"] as? Bool ?? true }
+    private static let doneKey = "tell_others_done"
+    /// The person has seen the sentence in this call; kept, so that it does not come back when Mimeet starts again.
+    static func done(callID: String) { UserDefaults.standard.set(callID, forKey: doneKey) }
+    static func isDone(callID: String) -> Bool { UserDefaults.standard.string(forKey: doneKey) == callID }
+}
+
 @MainActor final class RecordAskModel: ObservableObject {
     @Published var app = ""
     @Published var title = ""
@@ -42,15 +54,20 @@ import SwiftUI
     }
     func record() {
         hide("record")
+        if TellOthers.enabled, let callID { TellOthers.done(callID: callID) }
         AppModel.shared.resumeRecording()
-        MainWindow.shared.openForCall()
+        // the person pressed the button, so the meeting comes to the front, also from a call app in full screen
+        MainWindow.shared.show()
     }
-    func notNow() { hide("not_now") }
+    func notNow() { UserDefaults.standard.set(callID, forKey: Self.refusedKey); hide("not_now") }
+    private static let refusedKey = "record_ask_refused"
+    /// Not Now was the answer for this call; kept, so that the question does not come back when Mimeet starts again.
+    static func refused(callID: String) -> Bool { UserDefaults.standard.string(forKey: refusedKey) == callID }
     /// Capture says recording turned on (the menu bar, the shortcut): the question is answered.
     func recordingTurnedOn() {
         guard isVisible else { return }
         hide("recording_on")
-        MainWindow.shared.openForCall()
+        MainWindow.shared.show(quiet: true)
     }
     func callEnded(_ id: String?) {
         guard isVisible, id == nil || id == callID else { return }
@@ -83,7 +100,6 @@ import SwiftUI
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         p.backgroundColor = .clear; p.isOpaque = false; p.hasShadow = true; p.isMovableByWindowBackground = true
         p.title = "Record this call?"
-        WindowCapturePrivacy.configure(p)
         p.contentView = FirstClickHostingView(rootView: RecordAskView(model: model, record: { [weak self] in self?.record() }, notNow: { [weak self] in self?.notNow() }))
         return p
     }
@@ -105,11 +121,17 @@ struct RecordAskView: View {
     let notNow: () -> Void
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "record.circle").font(.system(size: 24, weight: .regular)).foregroundStyle(.red).padding(.top, 1)
+            Image(systemName: "record.circle").font(.system(size: 24, weight: Look.isMimeet ? .semibold : .regular)).foregroundStyle(Look.isMimeet ? Look.you : .red).padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.app.isEmpty ? "A call started" : "A call in \(model.app)").font(.system(size: 13, weight: .semibold))
+                Text(model.app.isEmpty ? "A call started" : "A call in \(model.app)").font(.system(size: Look.isMimeet ? 15 : 13, weight: .semibold))
                 Text(model.title.isEmpty ? "Record this call? Tell the others first." : "\(model.title) · record this call? Tell the others first.").font(.system(size: 12)).foregroundStyle(.secondary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                if TellOthers.enabled {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\u{201c}\(TellOthers.before)\u{201d}").font(.system(size: 12)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        CopySentence { TellOthers.before }.cov("ask.copy_sentence")
+                    }.padding(.top, 6)
+                }
                 HStack(spacing: 8) {
                     Button("Record", action: record).buttonStyle(AskButton(prominent: true)).cov("ask.record")
                     Button("Not Now", action: notNow).buttonStyle(AskButton(prominent: false)).cov("ask.not_now")
@@ -119,21 +141,24 @@ struct RecordAskView: View {
         }
         .padding(14)
         .frame(width: 320, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .windowBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Look.page))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Look.isMimeet ? Look.line : Color(nsColor: .separatorColor), lineWidth: 1)).looked(ground: false)
     }
 }
 
 /// The panel is never key, so the system's prominent style would draw grey: the colours are set here.
 private struct AskButton: ButtonStyle {
     let prominent: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 12, weight: prominent ? .semibold : .regular))
-            .padding(.horizontal, 14).padding(.vertical, 5)
-            .foregroundStyle(prominent ? Color.white : Color.primary)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(prominent ? Color.accentColor.opacity(configuration.isPressed ? 0.75 : 1) : Color(nsColor: .controlColor).opacity(configuration.isPressed ? 0.6 : 1)))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(prominent ? Color.clear : Color(nsColor: .separatorColor), lineWidth: 1))
-            .contentShape(Rectangle())
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if Look.isMimeet { SiteButton(main: prominent).makeBody(configuration: configuration) }
+        else {
+            configuration.label.font(.system(size: 12, weight: prominent ? .semibold : .regular))
+                .padding(.horizontal, 14).padding(.vertical, 5)
+                .foregroundStyle(prominent ? Color.white : .primary)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill((prominent ? Color.accentColor : Color(nsColor: .controlColor)).opacity(configuration.isPressed ? (prominent ? 0.75 : 0.6) : 1)))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(prominent ? Color.clear : Color(nsColor: .separatorColor), lineWidth: 1))
+                .contentShape(Rectangle())
+        }
     }
 }

@@ -25,3 +25,11 @@ export function langBase(code: string | undefined | null): string {
   return TO_639_1[c] ?? c;
 }
 
+/** Languages a service speaks or hears that the system's own list has no name for. */
+const NAMES: Record<string, string> = { bci: 'Baoulé', bhb: 'Bhili', gcf: 'Guadeloupean Creole', ryu: 'Okinawan' };
+const SYSTEM_NAMES = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'code' });
+
+/** A language's English name, for the window and for a prompt; the code itself when nobody names it. */
+export function langTitle(tag: string): string {
+  try { return NAMES[tag] ?? SYSTEM_NAMES.of(tag) ?? tag; } catch { return tag; }
+}

@@ -20,7 +20,7 @@ Open System Settings › **Privacy & Security** and turn Mimeet on:
 - Calendars: **Calendars**.
 - Reminders: **Reminders**.
 
-Then check again with Settings › General › **Run Setup Again**.
+Then check again with Settings › About › **Run Setup Again**.
 
 ## After an update
 

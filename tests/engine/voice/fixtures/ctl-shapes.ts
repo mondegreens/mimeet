@@ -113,8 +113,16 @@ export const OBSERVE = { mode: 'observe', limit_usd_per_call_hour: null, allowed
 
 export const DEFAULT_SETTINGS = (): Dict => ({ translator_model: 'claude-sonnet-5-5', translator_effort: 'high', cost_policy: structuredClone(OBSERVE) });
 
-export const STOCK_LOWER_VOICE = 'pNInz6obpgDQGcFmaJgB';
-export const STOCK_HIGHER_VOICE = 'EXAVITQu4vr4xnSDxMaL';
+/** ElevenLabs' Default voices, which it withdraws on 31 December 2026 (its help page "What are default voices", read 26 December 2026),
+ *  and the older premade ones it already answers with another voice. */
+export const WITHDRAWN_VOICES: readonly string[] = [
+  'CwhRBWXzGAHq8TQ4Fs17', 'EXAVITQu4vr4xnSDxMaL', 'FGY2WhTYpPnrIDTdsKH5', 'IKne3meq5aSn9XLyUdCD', 'JBFqnCBsd6RMkjVDRZzb', 'N2lVS1w4EtoT3dr4eOWO',
+  'SAz9YHcvj6GT2YYXdXww', 'SOYHLrjzK2X1ezoPC6cr', 'TX3LPaxmHKxFdv7VOQHJ', 'Xb7hH8MSUJpSbSDYk0k2', 'XrExE9yKIg1WjnnlVkGX', 'bIHbv24MWmeRgasZH58o',
+  'cgSgspJ2msm6clMCkdW9', 'cjVigY5qzO86Huf0OWal', 'iP95p4xoKVk53GoZ742B', 'nPczCjzI2devNBz1zQrb', 'onwK4e9ZLuTAKqWW03F9', 'pFZP5JQG7iQjIQuC4Bku',
+  'pqHfZKP75CvOlQylNhV4', 'pNInz6obpgDQGcFmaJgB', '21m00Tcm4TlvDq8ikWAM', 'ErXwobaYiN019PkySvjV',
+];
+export const STOCK_LOWER_VOICE = 'eGSd0uV8dNQnZuEEX9lu';
+export const STOCK_HIGHER_VOICE = 'OZ0L6eISlOejga3XjDFt';
 
 export function tunablesWith(speech: Dict = {}): VoiceTunables {
   const tunables: VoiceTunables = structuredClone(DEFAULT_TUNABLES);

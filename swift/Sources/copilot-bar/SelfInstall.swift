@@ -96,14 +96,14 @@ enum SelfInstall {
     // ---- removal ----
     // Apple's system does not stop an app's background helpers when the app is deleted, and it leaves the app's privacy grants and
     // keychain items behind (Apple DTS on the developer forums; Apple Support: "use the app's own uninstaller"). So Mimeet removes
-    // itself: Uninstall Mimeet… (Settings › General, the app menu) takes everything it put on the Mac, with the person's choice for
+    // itself: Uninstall Mimeet… (Settings › About, the app menu) takes everything it put on the Mac, with the person's choice for
     // their data; and the window program notices the app was moved to the Trash and stops the helpers (data stays, as with any app).
 
     /// What goes besides the helpers and the `copilot` command.
     struct Removal { var app = false; var permissions = false; var data = false; var keys = false; var meetings = false }
-    /// The privacy services Mimeet asks for (`tccutil` names: microphone, system audio, screen recording for screen reading, the
-    /// calendar for upcoming meetings and Reminders for promises).
-    static let tccServices = ["Microphone", "AudioCapture", "ScreenCapture", "Calendar", "Reminders"]
+    /// The privacy services Mimeet asks for (`tccutil` names): microphone, system audio, the calendar for upcoming meetings and
+    /// Reminders for promises.
+    static let tccServices = ["Microphone", "AudioCapture", "Calendar", "Reminders"]
     static var tccBundleIDs: [String] {
         if let t = testEnv("MC_TCC_IDS") { return t.split(separator: ",").map(String.init) }
         return [appBundleID] + ["bar", "capture", "localspeech", "engine", "voiceout"].map { "io.meetingcopilot.\($0)" }

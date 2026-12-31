@@ -23,6 +23,7 @@ import { voiceOutCmd } from '../voice/cli.ts';
 import { call, type Req } from '../models/anthropic.ts';
 import { SpendLedger } from '../models/spend.ts';
 import { readQuestion } from '../recall/question.ts';
+import { localDay, localTime } from '../text/local-day.ts';
 import { personLocales } from '../text/locale.ts';
 import { understand, findMaterials, type Details } from './understand.ts';
 import { isQuestion } from '../after/ask.ts';
@@ -440,11 +441,11 @@ async function setupCmd(sub: string, a: (k: string) => string | undefined, argv:
   return [{ error: 'usage: setup export --out F | setup import --in F' }, 2];
 }
 /** Every command runCli answers, with its sub-commands: the engine's router (main.ts) forwards exactly these, and its help
- *  lists them, so a command added here is reachable as `copilot <cmd>` (tests/edge/cli-routing.ts checks both). */
+ *  lists them, so a command added here is reachable as `copilot <cmd>`. */
 export const CLI_COMMANDS: Record<string, string> = {
   prep: 'init|find|understand|put', index: 'build', person: 'note|resolve', preflight: '', after: 'confirm|undo',
   ask: 'past|all', 'is-question': '', brief: '', owed: '', setup: 'export|import',
-  'voice-out': 'devices|tone|clone', capabilities: '',
+  'voice-out': 'languages|devices|tone|try|hear|clone', capabilities: '',
 };
 export const cliUsage = () => Object.entries(CLI_COMMANDS).map(([c, s]) => s ? `${c} ${s}` : c).join(', ');
 export async function runCli(argv: string[]): Promise<number> {
@@ -455,7 +456,7 @@ export async function runCli(argv: string[]): Promise<number> {
     const [cmd, sub] = argv;
     if (cmd === 'prep' && sub === 'init') r = init(a);
     else if (cmd === 'ask' && sub === 'all') {   // `ask all --q "…" [--now-local …]`: Ask without a call
-      const q = String(a('--q') ?? ''); r = q.trim() ? [await askAll(q, a('--now-local') ?? new Date().toISOString().slice(0, 16)), 0] : [{ error: 'usage: ask all --q "<question>"' }, 2]; }
+      const q = String(a('--q') ?? ''); r = q.trim() ? [await askAll(q, a('--now-local') ?? `${localDay(new Date().toISOString())}T${localTime(Date.now()).slice(0, 5)}`), 0] : [{ error: 'usage: ask all --q "<question>"' }, 2]; }
     else if (cmd === 'is-question') r = [{ question: isQuestion(String(a('--text') ?? '')) }, 0];
     else if (cmd === 'prep' && sub === 'find') r = [findMaterials(argv.filter((x, i) => argv[i - 1] === '--desc')), 0];   // files for descriptions, no model
     else if (cmd === 'prep' && sub === 'understand') r = await prepUnderstand(a, a('--current') === '-' ? fs.readFileSync(0, 'utf8') : '');   // a correction: the current details on stdin
@@ -471,7 +472,7 @@ export async function runCli(argv: string[]): Promise<number> {
     else if (cmd === 'brief') r = meetingBrief(a);
     else if (cmd === 'setup') r = await setupCmd(String(sub), a, argv);
     else if (cmd === 'owed') r = [{ owed: owedToOwner(meetingsDir(), ownerNames()) }, 0];
-    else if (cmd === 'voice-out') r = await voiceOutCmd(String(sub ?? ''), a, argv, { mc: MC, key: keyRead });
+    else if (cmd === 'voice-out') r = await voiceOutCmd(String(sub ?? ''), a, argv, { mc: MC, key: keyRead, meetings: meetingsDir });
     else r = [{ error: `commands: ${cliUsage()}` }, 2];
   } catch (e) { console.error(String((e as Error).stack ?? e)); r = [{ error: String((e as Error).message ?? e).slice(0, 400) }, 1]; }
   await new Promise<void>((res) => process.stdout.write(JSON.stringify(r[0]) + '\n', () => res()));

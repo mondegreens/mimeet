@@ -7,8 +7,10 @@ import { ROUTE_MANIFEST } from './route-resolver.ts';
 export type VoiceSettings = {
   /** 1.0 unless the person set another speed by hand; capture applies it, the worker counts playback debt with it */
   speed: number;
+  /** the other side is told, before the first translated words, that the call is recorded and translated by an AI voice */
+  notice: boolean;
 };
-export const DEFAULT_VOICE_SETTINGS: VoiceSettings = { speed: 1.0 };
+export const DEFAULT_VOICE_SETTINGS: VoiceSettings = { speed: 1.0, notice: true };
 const SPEED_RANGE = { min: 0.7, max: 1.2 };
 
 /** The worker's voice settings from `voice_out.*`; a value outside its range keeps the default and is named in `issues`. The translator
@@ -21,7 +23,10 @@ export function readVoiceSettings(config: Record<string, unknown>): { settings: 
     if (typeof v.speed === 'number' && Number.isFinite(v.speed) && v.speed >= SPEED_RANGE.min && v.speed <= SPEED_RANGE.max) speed = v.speed;
     else issues.push('voice_out.speed');
   }
-  return { settings: { speed }, issues };
+  let notice = DEFAULT_VOICE_SETTINGS.notice;
+  if (typeof v.notice === 'boolean') notice = v.notice;
+  else if (v.notice !== undefined) issues.push('voice_out.notice');
+  return { settings: { speed, notice }, issues };
 }
 
 /** PCM output formats the dialogue endpoints document (HTTP stream; the WebSocket takes the same list). */

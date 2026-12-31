@@ -301,7 +301,10 @@ final class VoicePlayback {
         if offset > 0 { parent.pending.removeFirst(offset) }
         if parent.inputDone && parent.pending.isEmpty && !parent.ended {
             parent.ended = true
-            parent.mapping.append((parent.pushedDevice, parent.loaded))
+            // the last device frame stands for the end of the phrase: the count the conversion gives for it is rounded down, and left
+            // beside this one it would report a phrase that played whole as cut short
+            if let last = parent.mapping.indices.last, parent.mapping[last].device == parent.pushedDevice { parent.mapping[last].parent = parent.loaded }
+            else { parent.mapping.append((parent.pushedDevice, parent.loaded)) }
             mc_voice_schedule_end(schedule, ticket)
         }
     }
@@ -371,6 +374,8 @@ final class VoicePlayback {
             return terminal(parent, lane: lane, fence: Fence(kind: parent.fenceKind, complete: true))
         }
         guard state == 2, parent.ended, parent.evidence.isEmpty, parent.rendered == parent.deviceAccepted else { return nil }
+        // the device may have taken the last frames since they were observed: they are observed first, on the next pump
+        guard parentFrames(atDevice: status.offered_frames, parent) == parent.deviceAccepted else { return nil }
         return terminal(parent, lane: lane, fence: Fence(kind: .none, complete: true))
     }
     private func terminal(_ parent: PlaybackParent, lane: PlaybackLane, fence: Fence) -> PlaybackReceipt {

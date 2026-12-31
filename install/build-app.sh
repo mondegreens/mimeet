@@ -10,7 +10,9 @@ cd "$ROOT"
 SHA=$(git rev-parse --short HEAD 2>/dev/null || echo dev)
 # MC_SWIFT_SCRATCH: build in another folder (e.g. .build-mw) so a test run that uses swift/.build/release keeps its binaries
 SCR=${MC_SWIFT_SCRATCH:-.build}; mkdir -p "swift/$SCR"
-(cd swift && swift build --disable-keychain -c release --scratch-path "$SCR" > "$SCR/last.log" 2>&1) || { grep -E 'error:' "swift/$SCR/last.log" | head; exit 1; }
+# the C++ checks compile their file names in: without this the app carries the path of the folder it was built in
+NOPATH=(-Xcxx "-ffile-prefix-map=$ROOT/=")
+(cd swift && swift build --disable-keychain -c release --scratch-path "$SCR" $NOPATH > "$SCR/last.log" 2>&1) || { grep -E 'error:' "swift/$SCR/last.log" | head; exit 1; }
 BIN="$(cd swift && swift build --disable-keychain -c release --scratch-path "$SCR" --show-bin-path)"
 APP=build/Mimeet.app
 LOGS="$HOME/Library/Logs/MeetingCopilot"

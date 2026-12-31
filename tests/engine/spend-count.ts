@@ -1,7 +1,7 @@
 // The spend count (the spend on each model, as an exact count): call() itself writes every billed
 // response to the ledger, answered or not; a stream cut off before its final count is an estimate; a request lost before any
 // count is counted, never priced; an HTTP error is not billed; web search, Haiku's long-prompt tier and an unknown model are
-// priced or flagged right. On the model mock, no paid call. Usage: node --experimental-strip-types e4-spend-count.ts <out.json>
+// priced or flagged right. On the model mock, no paid call. Usage: node --experimental-strip-types <this file> <out.json>
 import '../persona.mts';   // the test owner (tests/persona.mts)
 import fs from 'node:fs';
 import os from 'node:os';

@@ -1,13 +1,9 @@
-// The main window and the Settings window. While either is open the app is a regular (Dock) app with a main menu
+// The main window. While it or the Settings window (MWSettingsWindow.swift) is open the app is a regular (Dock) app with a main menu
 // (Settings ⌘,, Edit for copy and paste, Window); when both are closed it goes back to a menu bar accessory.
 import AppKit
 import CopilotKit
 import SwiftUI
 
-/// Whether a window shows in screenshots and screen sharing.
-@MainActor enum WindowCapturePrivacy {
-    static func configure(_ window: NSWindow) { window.sharingType = .readOnly }
-}
 
 @MainActor final class MainWindow: NSObject, NSWindowDelegate {
     static let shared = MainWindow()
@@ -18,7 +14,6 @@ import SwiftUI
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "Mimeet"; w.isReleasedWhenClosed = false; w.delegate = self
-            WindowCapturePrivacy.configure(w)
             w.contentViewController = NSHostingController(rootView: RootView())
             w.setContentSize(NSSize(width: 1240, height: 780)); w.center(); w.setFrameAutosaveName("MeetingCopilotMain")
             window = w
@@ -28,7 +23,9 @@ import SwiftUI
         Log.shared.event("window_open", ["quiet": quiet])
     }
     /// A call started (capture's call_started): the window opens by itself on that meeting; the stream's `call` selects it.
-    func openForCall() { show(quiet: true) }
+    /// Once for each call: a recorder that starts again reports the same call, and the window must not come in front of the call app then.
+    func openForCall(_ callID: String) { if opened.isFirst(callID) { show(quiet: true) } }
+    private var opened = OpenedCalls()
     var isOpen: Bool { window?.isVisible ?? false }
     var win: NSWindow? { window }
     func close() { window?.performClose(nil) }
@@ -38,42 +35,10 @@ import SwiftUI
     }
 }
 
-@MainActor final class SettingsWindow: NSObject, NSWindowDelegate, NSTabViewDelegate {
-    static let shared = SettingsWindow()
-    private var window: NSWindow?
-    private var tabs: NSTabViewController?
-    private let nav = SettingsNav()
-    func show(_ tab: SettingsTab) {
-        nav.tab = tab
-        if window == nil {
-            // toolbar tabs, as macOS's own settings windows (the redesign)
-            let tc = NSTabViewController(); tc.tabStyle = .toolbar
-            for p in SettingsPages.all {
-                let vc = NSHostingController(rootView: p.view.frame(width: SettingsPages.size.width, height: SettingsPages.size.height))
-                vc.title = p.title   // the window title follows the selected page
-                // the tab controller sizes the window to each page's preferred size: without it the window was narrower than the
-                // page and cut it on both sides
-                vc.preferredContentSize = SettingsPages.size
-                let item = NSTabViewItem(viewController: vc); item.label = p.title; item.identifier = p.title
-                item.image = NSImage(systemSymbolName: p.symbol, accessibilityDescription: p.title)
-                tc.addTabViewItem(item)
-            }
-            let w = NSWindow(contentViewController: tc)
-            w.styleMask = [.titled, .closable]; w.toolbarStyle = .preference
-            w.isReleasedWhenClosed = false; w.delegate = self
-            WindowCapturePrivacy.configure(w)
-            tabs = tc; window = w
-        }
-        if let i = SettingsPages.all.firstIndex(where: { $0.tab == tab }) { tabs?.selectedTabViewItemIndex = i }
-        window?.center()
-        if !AppModel.shared.live.connected { AppModel.shared.refresh(force: true) }
-        Dock.show(); window?.makeKeyAndOrderFront(nil)
-    }
-    var isOpen: Bool { window?.isVisible ?? false }
-    var win: NSWindow? { window }
-    var current: SettingsTab { nav.tab }
-    func close() { window?.performClose(nil) }
-    func windowWillClose(_ notification: Notification) { DispatchQueue.main.async { Dock.hideIfNoWindows() } }
+/// The calls the window has opened itself for.
+struct OpenedCalls {
+    private var ids: Set<String> = []
+    mutating func isFirst(_ callID: String) -> Bool { callID.isEmpty || ids.insert(callID).inserted }
 }
 
 @MainActor enum Dock {
@@ -128,13 +93,13 @@ import SwiftUI
         Dock.show(); NSApp.activate(ignoringOtherApps: true)
         let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
         let link = { (url: URL) -> [NSAttributedString.Key: Any] in [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .link: url] }
-        let credits = NSMutableAttributedString(string: "Meeting notes for your Mac.\nFree and open source, MIT licence.\n\n", attributes: body)
+        let credits = NSMutableAttributedString(string: "Meeting notes for your Mac.\nFree and open source, MIT license.\n\n", attributes: body)
         credits.append(NSAttributedString(string: "Source Code on GitHub", attributes: link(URL(string: "https://github.com/mondegreens/mimeet")!)))
         let p = NSMutableParagraphStyle(); p.alignment = .center; p.lineSpacing = 2
         credits.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: credits.length))
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits, .applicationName: "Mimeet", .version: ""])
     }
-    @objc func openSettings() { SettingsWindow.shared.show(.general) }
+    @objc func openSettings() { SettingsWindow.shared.show() }
     /// The same full quit as the menu bar menu (the background agents leave launchd; asks first during a call).
     @objc func quit() { bar.quitAll() }
     @objc func uninstall() { MainActor.assumeIsolated { Uninstall.ask() } }
@@ -143,7 +108,7 @@ import SwiftUI
     @objc func shortcuts() { MainWindow.shared.show(); AppModel.shared.showShortcuts = true }
 }
 
-/// Every key the app answers to, in one place: the ⌘/ list and Settings › General read it, so the two never drift apart.
+/// Every key the app answers to, in one place: the ⌘/ list and the guide follow it.
 enum Shortcuts {
     static let window: [(String, String)] = [("Open Mimeet", "⌘0"), ("Settings", "⌘,"), ("New meeting", "⌘N"), ("Show or hide the sidebar", "⌘B"),
         ("This list", "⌘/"), ("Ask, or plan a meeting (the field you type in)", "Return"), ("New line in that field", "⇧Return"), ("Close the window", "⌘W"),
@@ -164,10 +129,10 @@ struct ShortcutsView: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Keyboard Shortcuts").font(.title2.weight(.semibold))
+            Look.heading("Keyboard Shortcuts", 20, classic: .title2.weight(.semibold))
             Text("In this window").font(.headline); ShortcutTable(items: Shortcuts.window)
             Text("Anywhere, also while the call app is in front").font(.headline); ShortcutTable(items: Shortcuts.global)
-            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
+            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).mainButton() }
         }.padding(24).frame(minWidth: 460)
     }
 }

@@ -1,6 +1,7 @@
 // The translation prepared while a phrase is still open. Failures a person meets: the translation starts only after the recognizer
 // has closed the phrase, so every reply is late by a whole translation; words that were never said are spoken because the draft
-// changed; a phrase is said twice, or paid for again and again while someone speaks.
+// changed; a phrase is said twice, or paid for again and again while someone speaks. Phrases interpreted while they are still being
+// said are p-worker-along.ts; here that is off.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { BOTH, echo, heard, HEARING, phrase, run, saidCount, wait } from './fixtures/phrases.ts';
@@ -9,7 +10,7 @@ import { waitFor } from './fixtures/wait.ts';
 
 const SLOW_MS = 400;
 const slowly = async (call: Parameters<typeof echo>[0]) => { await wait(SLOW_MS); return echo(call); };
-const AHEAD = { 'voice.translate_ahead_ms': 60 };
+const AHEAD = { 'voice.translate_ahead_ms': 60, 'voice.along_words': 0 };
 const draft = (rig: WorkerRig, text: string, lane: 'speak' | 'listen' = 'listen', language: string | null = null): void =>
   rig.worker.partial(lane, { source_kind: lane === 'speak' ? 'mic' : 'remote', text, language });
 const sources = (rig: WorkerRig): string[] => rig.anthropic.calls.map((call) => call.source ?? '');
@@ -74,7 +75,8 @@ describe('a phrase whose draft stood still', { concurrency: 8 }, () => {
   });
 
   // catches: every new draft of a phrase starts a translation
-  it('costs nothing while the text is still changing', run({ anthropic: { script: slowly }, tunables: AHEAD }, async (rig) => {
+  // the drafts come over a longer time than the text has to stand still, and each far sooner, so a busy machine does not make it stand
+  it('costs nothing while the text is still changing', run({ anthropic: { script: slowly }, tunables: { ...AHEAD, 'voice.translate_ahead_ms': 200 } }, async (rig) => {
     await startTranslating(rig, HEARING);
     let text = 'word';
     for (let i = 0; i < 20; i++) { text += ' word'; draft(rig, text); await wait(15); }
